@@ -49,7 +49,7 @@ import type {
 import { PlanetWorld, randomSeed } from './engine/world';
 
 const BRUSH_SIZES = [1, 2, 4, 7];
-const MIN_ZOOM = 2.5;
+const MIN_ZOOM = 1.4;
 const MAX_ZOOM = 64;
 const MINIMAP_W = 192;
 const MINIMAP_H = 120;
@@ -62,7 +62,7 @@ export default function App() {
 
   if (!worldRef.current) {
     const cfg = MAP_SIZES.large;
-    worldRef.current = new PlanetWorld({ width: cfg.width, height: cfg.height, preset: 'archipelago' });
+    worldRef.current = new PlanetWorld({ width: cfg.width, height: cfg.height, preset: 'continents' });
   }
   if (!rendererRef.current) {
     rendererRef.current = new PlanetRenderer(worldRef.current);

@@ -615,18 +615,64 @@ export class PlanetRenderer {
     ctx.textAlign = 'center';
 
     if (opts.showKingdomBorders && z < 34) {
+      // Draw active war fronts and alliance routes between capitals
+      if (z < 20) {
+        ctx.save();
+        world.kingdoms.forEach((k) => {
+          Object.entries(k.relations).forEach(([oidStr, rel]) => {
+            const oid = Number(oidStr);
+            if (oid <= k.id) return;
+            const other = world.kingdoms.get(oid);
+            if (!other) return;
+            if (rel !== 'war' && rel !== 'alliance') return;
+
+            const x1 = offX + k.capitalX * z;
+            const y1 = offY + k.capitalY * z;
+            const x2 = offX + other.capitalX * z;
+            const y2 = offY + other.capitalY * z;
+
+            ctx.beginPath();
+            ctx.setLineDash(rel === 'war' ? [7, 5] : [4, 6]);
+            ctx.lineDashOffset = rel === 'war' ? -(this.frame * 0.6) : 0;
+            ctx.strokeStyle = rel === 'war' ? 'rgba(239, 100, 76, 0.72)' : 'rgba(106, 209, 138, 0.42)';
+            ctx.lineWidth = rel === 'war' ? 2 : 1.2;
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+
+            if (rel === 'war') {
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2;
+              ctx.setLineDash([]);
+              ctx.fillStyle = 'rgba(28, 14, 14, 0.85)';
+              ctx.beginPath();
+              ctx.arc(mx, my, 10, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#ef644c';
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+              ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+              ctx.fillStyle = '#ffd666';
+              ctx.fillText('⚔', mx, my + 3.5);
+            }
+          });
+        });
+        ctx.restore();
+      }
+
       ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
       world.kingdoms.forEach((k) => {
         const sx = offX + k.capitalX * z;
         const sy = offY + k.capitalY * z - Math.max(26, z * 2.4);
         if (sx < -80 || sx > viewW + 80 || sy < -40 || sy > viewH + 40) return;
-        const label = `${k.name} · ${k.population}`;
+        const atWar = Object.values(k.relations).some((r) => r === 'war');
+        const label = `${atWar ? '⚔ ' : ''}${k.name} · ${k.population}`;
         const bw = ctx.measureText(label).width + 26;
-        ctx.fillStyle = 'rgba(15, 22, 32, 0.84)';
+        ctx.fillStyle = atWar ? 'rgba(34, 16, 18, 0.9)' : 'rgba(15, 22, 32, 0.84)';
         ctx.beginPath();
         ctx.roundRect(sx - bw / 2, sy - 11, bw, 22, 6);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 245, 225, 0.16)';
+        ctx.strokeStyle = atWar ? 'rgba(239, 100, 76, 0.65)' : 'rgba(255, 245, 225, 0.16)';
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = k.color;

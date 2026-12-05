@@ -236,6 +236,9 @@ export interface Kingdom {
   kingId: number | null;
   foundedYear: number;
   population: number;
+  soldiers: number;
+  territoryTiles: number;
+  warsWon: number;
   food: number;
   wood: number;
   stone: number;
@@ -326,25 +329,27 @@ export type GodToolId =
   | 'lava'
   | 'meteor'
   | 'plague_zombie'
-  | 'spawn_dragon';
+  | 'spawn_dragon'
+  | 'spark_war';
 
 export type MapPreset = 'archipelago' | 'continents' | 'pangaea' | 'volcanic' | 'empty_ocean';
 
 export const MAP_PRESETS: Array<{ id: MapPreset; name: string; desc: string }> = [
-  { id: 'archipelago', name: 'Archipiélago', desc: 'Islas fértiles ideales para reinos navales.' },
-  { id: 'continents', name: 'Dos Continentes', desc: 'Grandes masas de tierra separadas por un estrecho.' },
-  { id: 'pangaea', name: 'Pangea', desc: 'Un supercontinente donde chocan los imperios.' },
+  { id: 'continents', name: 'Continentes', desc: 'Grandes masas de tierra ideales para naciones y guerras.' },
+  { id: 'pangaea', name: 'Pangea Imperial', desc: 'Un supercontinente donde chocan fronteras e imperios.' },
+  { id: 'archipelago', name: 'Archipiélago', desc: 'Islas fértiles ideales para potencias navales.' },
   { id: 'volcanic', name: 'Atolón Volcánico', desc: 'Anillo de islas alrededor de una caldera de lava.' },
   { id: 'empty_ocean', name: 'Océano en Blanco', desc: 'Lienzo marino puro para esculpir desde cero.' },
 ];
 
-export type MapSizeId = 'small' | 'medium' | 'large' | 'huge';
+export type MapSizeId = 'small' | 'medium' | 'large' | 'huge' | 'titanic';
 
 export const MAP_SIZES: Record<MapSizeId, { label: string; width: number; height: number }> = {
-  small: { label: 'Pequeño', width: 128, height: 80 },
-  medium: { label: 'Mediano', width: 192, height: 120 },
-  large: { label: 'Grande', width: 288, height: 180 },
-  huge: { label: 'Enorme', width: 384, height: 240 },
+  small: { label: 'Pequeño', width: 160, height: 100 },
+  medium: { label: 'Mediano', width: 256, height: 160 },
+  large: { label: 'Grande', width: 384, height: 240 },
+  huge: { label: 'Continental', width: 512, height: 320 },
+  titanic: { label: 'Mundial', width: 640, height: 400 },
 };
 
 export interface WorldSnapshotStats {

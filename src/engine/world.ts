@@ -32,7 +32,8 @@ const HUMAN_NAMES = [
 const KINGDOM_NAMES = [
   'Solaria', 'Valdor', 'Aethel', 'Eldoria', 'Kaelia', 'Nym', 'Oakhaven', 'Draken',
   'Aurelia', 'Vesperia', 'Thalassa', 'Cinderhold', 'Verdania', 'Borealis', 'Numen', 'Zephira',
-  'Ostara', 'Marisol', 'Brumal', 'Ithria',
+  'Ostara', 'Marisol', 'Brumal', 'Ithria', 'Nordheim', 'Alhambra', 'Korsakov', 'Caldera',
+  'Iberia', 'Atlantia', 'Sylvania', 'Valhalla',
 ];
 
 const KINGDOM_MOTTOS = [
@@ -44,6 +45,8 @@ const KINGDOM_MOTTOS = [
   'Sabiduría sobre la espada',
   'Unidos bajo las estrellas',
   'El viento nos guía',
+  'Honor y frontera',
+  'Imperio eterno',
 ];
 
 const KINGDOM_PALETTE: Array<{ hex: string; rgb: [number, number, number] }> = [
@@ -59,6 +62,12 @@ const KINGDOM_PALETTE: Array<{ hex: string; rgb: [number, number, number] }> = [
   { hex: '#7fa8f0', rgb: [127, 168, 240] },
   { hex: '#d98860', rgb: [217, 136, 96] },
   { hex: '#e0e0e0', rgb: [224, 224, 224] },
+  { hex: '#c75c5c', rgb: [199, 92, 92] },
+  { hex: '#4ea898', rgb: [78, 168, 152] },
+  { hex: '#f2c777', rgb: [242, 199, 119] },
+  { hex: '#7ec4cf', rgb: [126, 196, 207] },
+  { hex: '#b8d96e', rgb: [184, 217, 110] },
+  { hex: '#eb9486', rgb: [235, 148, 134] },
 ];
 
 const SKIN_TONES = ['#f5d0b5', '#e6b894', '#c9936b', '#9e6b47', '#734a2e'];
@@ -189,7 +198,11 @@ export class PlanetWorld {
   }
 
   private get maxKingdoms(): number {
-    return this.width >= 380 ? 18 : this.width >= 280 ? 14 : this.width >= 190 ? 11 : 8;
+    if (this.width >= 600) return 24;
+    if (this.width >= 480) return 20;
+    if (this.width >= 360) return 16;
+    if (this.width >= 240) return 12;
+    return 8;
   }
 
   public idx(tx: number, ty: number): number {
@@ -426,19 +439,21 @@ export class PlanetWorld {
 
   private seedInitialEcosystem(rand: () => number) {
     const fertile = (t: number) => t === Terrain.Grass || t === Terrain.ForestFloor;
-    const tribes = this.width >= 380 ? 5 : this.width >= 280 ? 4 : this.width >= 190 ? 3 : 2;
+    const tribes =
+      this.width >= 600 ? 9 : this.width >= 480 ? 7 : this.width >= 360 ? 5 : this.width >= 240 ? 4 : 2;
+    const minSep = Math.max(28, this.width * 0.16);
     const spots: Array<{ x: number; y: number }> = [];
     for (let k = 0; k < tribes; k++) {
-      const s = this.findSpot(rand, fertile, spots, this.width * 0.22);
+      const s = this.findSpot(rand, fertile, spots, minSep);
       if (!s) continue;
       spots.push(s);
-      for (let n = 0; n < 6; n++) {
-        this.spawnActor('human', s.x + (rand() - 0.5) * 3, s.y + (rand() - 0.5) * 3);
+      for (let n = 0; n < 7; n++) {
+        this.spawnActor('human', s.x + (rand() - 0.5) * 4, s.y + (rand() - 0.5) * 4);
       }
     }
     this.startFocus = spots[0] ?? null;
 
-    const af = this.areaFactor;
+    const af = Math.min(3.5, this.areaFactor);
     const spawnMany = (sp: Species, count: number, pred: (t: number) => boolean) => {
       for (let n = 0; n < count; n++) {
         const p = this.findSpot(rand, pred);
@@ -449,7 +464,7 @@ export class PlanetWorld {
     spawnMany('deer', Math.round(20 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Grass || t === Terrain.Tundra);
     spawnMany('wolf', Math.round(7 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Grass);
     spawnMany('bear', Math.round(4 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Hills);
-    spawnMany('fish', Math.round(34 * af), (t) => t === Terrain.ShallowWater);
+    spawnMany('fish', Math.round(32 * af), (t) => t === Terrain.ShallowWater);
   }
 
   public addChronicle(category: ChronicleEvent['category'], text: string, x: number, y: number) {
@@ -606,11 +621,75 @@ export class PlanetWorld {
     return { traits: childTraits, mutated };
   }
 
+  public declareWar(idA: number, idB: number): boolean {
+    if (idA === idB) return false;
+    const a = this.kingdoms.get(idA);
+    const b = this.kingdoms.get(idB);
+    if (!a || !b || a.relations[idB] === 'war') return false;
+    a.relations[idB] = 'war';
+    b.relations[idA] = 'war';
+    // Mobilize some adult citizens into warriors immediately
+    for (const actor of this.actors) {
+      if (actor.species !== 'human' || actor.age < 15 || actor.role === 'king') continue;
+      if ((actor.kingdomId === idA || actor.kingdomId === idB) && Math.random() < 0.42) {
+        actor.role = 'warrior';
+        if (actor.weaponTier === 0) actor.weaponTier = 1;
+      }
+    }
+    this.addChronicle('war', `¡${a.name} declaró la guerra a ${b.name}!`, (a.capitalX + b.capitalX) / 2, (a.capitalY + b.capitalY) / 2);
+    sound.playExplosion(false);
+    return true;
+  }
+
+  public makePeace(idA: number, idB: number): boolean {
+    const a = this.kingdoms.get(idA);
+    const b = this.kingdoms.get(idB);
+    if (!a || !b || a.relations[idB] !== 'war') return false;
+    a.relations[idB] = 'peace';
+    b.relations[idA] = 'peace';
+    this.addChronicle('kingdom', `${a.name} y ${b.name} firmaron un tratado de paz.`, a.capitalX, a.capitalY);
+    sound.playBlessing();
+    return true;
+  }
+
   // ---------- God powers ----------
   public applyGodTool(tool: GodToolId, worldX: number, worldY: number, brushRadius: number) {
     const cx = Math.floor(worldX);
     const cy = Math.floor(worldY);
     if (!this.inBounds(cx, cy)) return;
+
+    if (tool === 'spark_war') {
+      let targetId = this.territory[this.idx(cx, cy)];
+      if (targetId === 0 || !this.kingdoms.has(targetId)) {
+        // Find nearest kingdom to click
+        let bestD = 9999;
+        this.kingdoms.forEach((k) => {
+          const d = Math.hypot(k.capitalX - worldX, k.capitalY - worldY);
+          if (d < bestD) {
+            bestD = d;
+            targetId = k.id;
+          }
+        });
+      }
+      const nation = this.kingdoms.get(targetId);
+      if (nation && this.kingdoms.size >= 2) {
+        let rivalId = 0;
+        let bestD = 99999;
+        this.kingdoms.forEach((other) => {
+          if (other.id === nation.id || nation.relations[other.id] === 'war') return;
+          const d = Math.hypot(other.capitalX - nation.capitalX, other.capitalY - nation.capitalY);
+          if (d < bestD) {
+            bestD = d;
+            rivalId = other.id;
+          }
+        });
+        if (rivalId > 0) {
+          this.declareWar(nation.id, rivalId);
+          this.emitBurst(nation.capitalX, nation.capitalY, '#ef644c', 22);
+        }
+      }
+      return;
+    }
 
     if (tool === 'world_peace') {
       let ended = 0;
@@ -1208,14 +1287,27 @@ export class PlanetWorld {
   private yearlyKingdomTick() {
     this.kingdoms.forEach((k) => {
       k.population = 0;
+      k.soldiers = 0;
+      k.territoryTiles = 0;
     });
+
+    for (let i = 0; i < this.size; i++) {
+      const tid = this.territory[i];
+      if (tid > 0) {
+        const k = this.kingdoms.get(tid);
+        if (k) k.territoryTiles++;
+      }
+    }
 
     for (const a of this.actors) {
       a.age++;
       if (a.age > a.maxAge) a.hp -= 18;
       if (a.species === 'human' && a.kingdomId > 0) {
         const k = this.kingdoms.get(a.kingdomId);
-        if (k) k.population++;
+        if (k) {
+          k.population++;
+          if (a.role === 'warrior') k.soldiers++;
+        }
       }
     }
 
@@ -1228,7 +1320,7 @@ export class PlanetWorld {
             this.markTile(i % w, Math.floor(i / w));
           }
         }
-        this.addChronicle('kingdom', `El reino de ${k.name} desapareció en las arenas del tiempo.`, k.capitalX, k.capitalY);
+        this.addChronicle('kingdom', `La nación de ${k.name} desapareció en las arenas del tiempo.`, k.capitalX, k.capitalY);
         this.kingdoms.delete(k.id);
         return;
       }
@@ -1239,6 +1331,20 @@ export class PlanetWorld {
         if (candidate) {
           candidate.role = 'king';
           k.kingId = candidate.id;
+        }
+      }
+
+      // Mobilize army if at war
+      const atWar = Object.values(k.relations).some((rel) => rel === 'war');
+      if (atWar && k.soldiers < Math.ceil(k.population * 0.48)) {
+        for (const a of this.actors) {
+          if (a.species === 'human' && a.kingdomId === k.id && a.age >= 15 && a.role !== 'king' && a.role !== 'warrior') {
+            if (Math.random() < 0.35) {
+              a.role = 'warrior';
+              if (a.weaponTier === 0) a.weaponTier = 1;
+              k.soldiers++;
+            }
+          }
         }
       }
 
@@ -1260,6 +1366,8 @@ export class PlanetWorld {
         const king = this.actors.find((a) => a.id === k.kingId);
         const isAggressive = king?.traits.includes('berserker') || king?.traits.includes('pyromaniac');
         const isPeaceful = king?.traits.includes('pacifist');
+        const dist = Math.hypot(k.capitalX - other.capitalX, k.capitalY - other.capitalY);
+        const closeNeighbors = dist < Math.max(55, this.width * 0.28);
 
         if (currentRel === 'peace') {
           if (isPeaceful && Math.random() < 0.08) {
@@ -1268,15 +1376,15 @@ export class PlanetWorld {
             k.gold += 3;
             other.gold += 3;
             this.addChronicle('kingdom', `${k.name} y ${other.name} sellaron una Alianza Comercial.`, k.capitalX, k.capitalY);
-          } else if (k.population >= 10 && other.population >= 8 && Math.random() < (isAggressive ? 0.09 : 0.025)) {
-            k.relations[other.id] = 'war';
-            other.relations[k.id] = 'war';
-            this.addChronicle('war', `¡Estalló la guerra entre ${k.name} y ${other.name}!`, k.capitalX, k.capitalY);
+          } else if (
+            k.population >= 10 &&
+            other.population >= 8 &&
+            Math.random() < (isAggressive ? 0.1 : closeNeighbors ? 0.045 : 0.02)
+          ) {
+            this.declareWar(k.id, other.id);
           }
-        } else if (currentRel === 'war' && Math.random() < 0.09) {
-          k.relations[other.id] = 'peace';
-          other.relations[k.id] = 'peace';
-          this.addChronicle('kingdom', `${k.name} y ${other.name} firmaron un tratado de paz.`, k.capitalX, k.capitalY);
+        } else if (currentRel === 'war' && Math.random() < 0.06) {
+          this.makePeace(k.id, other.id);
         }
       });
     });
@@ -1298,7 +1406,7 @@ export class PlanetWorld {
 
   private tryExpandKingdomBuildings(k: Kingdom) {
     const kBuildings = this.buildings.filter((b) => b.kingdomId === k.id);
-    const maxBuildings = Math.min(32, 3 + Math.floor(k.population * 0.85));
+    const maxBuildings = Math.min(54, 4 + Math.floor(k.population * 0.9));
     if (kBuildings.length >= maxBuildings) return;
 
     let want: BuildingType | null = null;
@@ -1313,7 +1421,7 @@ export class PlanetWorld {
       want = 'hall';
       k.wood -= 12;
       k.stone -= 10;
-    } else if (k.techs.includes('navigation') && docks < 2 && k.wood >= 12) {
+    } else if (k.techs.includes('navigation') && docks < 3 && k.wood >= 12) {
       if (this.placeCoastalDock(k)) {
         k.wood -= 12;
         return;
@@ -1321,14 +1429,14 @@ export class PlanetWorld {
     } else if (k.techs.includes('agriculture') && farms < Math.ceil(k.population / 9) && k.wood >= 8) {
       want = 'farm';
       k.wood -= 8;
-    } else if (k.techs.includes('mining') && mines < 2 && k.wood >= 8) {
+    } else if (k.techs.includes('mining') && mines < 3 && k.wood >= 8) {
       want = 'mine';
       k.wood -= 8;
-    } else if (k.techs.includes('metallurgy') && forges < 1 && k.stone >= 8 && k.iron >= 4) {
+    } else if (k.techs.includes('metallurgy') && forges < 2 && k.stone >= 8 && k.iron >= 4) {
       want = 'forge';
       k.stone -= 8;
       k.iron -= 4;
-    } else if (k.techs.includes('masonry') && towers < 2 && k.stone >= 8) {
+    } else if (k.techs.includes('masonry') && towers < 4 && k.stone >= 8) {
       want = 'watchtower';
       k.stone -= 8;
     } else if (k.techs.includes('masonry') && k.stone >= 6 && k.wood >= 4) {
@@ -1342,12 +1450,16 @@ export class PlanetWorld {
 
     if (!want) return;
 
-    for (let attempt = 0; attempt < 25; attempt++) {
+    const spread = Math.min(28, 9 + Math.floor(kBuildings.length * 0.75));
+    for (let attempt = 0; attempt < 28; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 2 + Math.random() * 9;
+      const dist = 2 + Math.random() * spread;
       const tx = Math.floor(k.capitalX + Math.cos(ang) * dist);
       const ty = Math.floor(k.capitalY + Math.sin(ang) * dist);
       if (!this.isWalkableLand(tx, ty)) continue;
+      // Do not build inside another peaceful nation's territory
+      const owner = this.territory[this.idx(tx, ty)];
+      if (owner !== 0 && owner !== k.id && k.relations[owner] !== 'war') continue;
       if (this.buildings.some((b) => Math.abs(b.tx - tx) <= 1 && Math.abs(b.ty - ty) <= 1)) continue;
 
       this.buildings.push({
@@ -1362,7 +1474,7 @@ export class PlanetWorld {
       });
       const ti = this.idx(tx, ty);
       this.resources[ti] = ResourceType.None;
-      this.claimTerritory(tx, ty, k.id, want === 'hall' ? 9 : 6);
+      this.claimTerritory(tx, ty, k.id, want === 'hall' ? 12 : want === 'watchtower' ? 9 : 7);
 
       if (want === 'farm') {
         for (let fy = -1; fy <= 1; fy++) {
@@ -1383,9 +1495,10 @@ export class PlanetWorld {
   }
 
   private placeCoastalDock(k: Kingdom): boolean {
+    const searchDist = Math.min(26, 13 + Math.floor(this.width / 40));
     for (let attempt = 0; attempt < 45; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 3 + Math.random() * 13;
+      const dist = 3 + Math.random() * searchDist;
       const tx = Math.floor(k.capitalX + Math.cos(ang) * dist);
       const ty = Math.floor(k.capitalY + Math.sin(ang) * dist);
       if (!this.isWalkableLand(tx, ty)) continue;
@@ -1395,7 +1508,7 @@ export class PlanetWorld {
       if (this.buildings.some((b) => Math.abs(b.tx - tx) <= 2 && Math.abs(b.ty - ty) <= 2)) continue;
 
       this.buildings.push({ id: this.nextBuildingId++, type: 'dock', kingdomId: k.id, tx, ty, hp: 150, maxHp: 150, cooldown: 0 });
-      this.claimTerritory(tx, ty, k.id, 5);
+      this.claimTerritory(tx, ty, k.id, 6);
       return true;
     }
     return false;
@@ -1410,8 +1523,9 @@ export class PlanetWorld {
       return;
     }
 
+    const minDist = this.width >= 480 ? 34 : this.width >= 360 ? 28 : 22;
     for (const existing of this.kingdoms.values()) {
-      if (Math.hypot(existing.capitalX - founder.x, existing.capitalY - founder.y) < 22) {
+      if (Math.hypot(existing.capitalX - founder.x, existing.capitalY - founder.y) < minDist) {
         founder.kingdomId = existing.id;
         existing.population++;
         return;
@@ -1422,7 +1536,7 @@ export class PlanetWorld {
     const palette = KINGDOM_PALETTE[(id - 1) % KINGDOM_PALETTE.length];
     const usedNames = new Set(Array.from(this.kingdoms.values()).map((k) => k.name));
     const available = KINGDOM_NAMES.filter((n) => !usedNames.has(n));
-    const name = available.length > 0 ? available[Math.floor(Math.random() * available.length)] : `Reino ${id}`;
+    const name = available.length > 0 ? available[Math.floor(Math.random() * available.length)] : `Nación ${id}`;
 
     const kingdom: Kingdom = {
       id,
@@ -1435,6 +1549,9 @@ export class PlanetWorld {
       kingId: founder.id,
       foundedYear: this.year,
       population: 1,
+      soldiers: 0,
+      territoryTiles: 0,
+      warsWon: 0,
       food: 16,
       wood: 10,
       stone: 4,
@@ -1455,7 +1572,7 @@ export class PlanetWorld {
     founder.kingdomId = id;
     founder.role = 'king';
 
-    for (const n of this.queryNearbyActors(founder.x, founder.y, 12)) {
+    for (const n of this.queryNearbyActors(founder.x, founder.y, 14)) {
       if (n.species === 'human' && n.kingdomId === 0) {
         n.kingdomId = id;
         kingdom.population++;
@@ -1464,9 +1581,9 @@ export class PlanetWorld {
 
     this.buildings.push({ id: this.nextBuildingId++, type: 'campfire', kingdomId: id, tx, ty, hp: 100, maxHp: 100, cooldown: 0 });
     this.resources[this.idx(tx, ty)] = ResourceType.None;
-    this.claimTerritory(tx, ty, id, 7);
+    this.claimTerritory(tx, ty, id, 9);
     sound.playKingdomFounded();
-    this.addChronicle('kingdom', `${founder.name} fundó el Reino de ${name}.`, founder.x, founder.y);
+    this.addChronicle('kingdom', `${founder.name} fundó la nación de ${name}.`, founder.x, founder.y);
   }
 
   // ---------- Actor behaviour ----------
@@ -1884,7 +2001,7 @@ export class PlanetWorld {
     }
 
     // 5. Reproduction with genetic inheritance
-    const humanCap = Math.min(1000, Math.round(this.size / 70));
+    const humanCap = Math.min(1600, Math.round(this.size / 65));
     if (a.age >= 16 && a.age <= a.maxAge * 0.78 && a.hunger > 62 && a.reproCooldown === 0 && this.speciesCount.human < humanCap) {
       const partner = near.find(
         (o) =>
@@ -1925,7 +2042,58 @@ export class PlanetWorld {
         const enemyKingdom = this.kingdoms.get(warEnemyId)!;
         a.task = 'fighting';
         const moved = this.moveTowards(a, enemyKingdom.capitalX, enemyKingdom.capitalY, speed, false);
-        if (!moved && kingdom.techs.includes('navigation')) {
+
+        // Conquer enemy territory and capture buildings while advancing!
+        const cx = Math.floor(a.x);
+        const cy = Math.floor(a.y);
+        if (this.inBounds(cx, cy) && this.territory[this.idx(cx, cy)] === warEnemyId) {
+          this.claimTerritory(cx, cy, kingdom.id, 3);
+          for (const b of this.buildings) {
+            if (b.kingdomId === warEnemyId && Math.hypot(b.tx - cx, b.ty - cy) <= 2.5) {
+              b.kingdomId = kingdom.id;
+              this.claimTerritory(b.tx, b.ty, kingdom.id, 6);
+              this.emitBurst(b.tx + 0.5, b.ty + 0.5, kingdom.color, 10);
+            }
+          }
+        }
+
+        // If soldier reaches the enemy capital with no defenders right there, annex the enemy nation!
+        if (Math.hypot(a.x - enemyKingdom.capitalX, a.y - enemyKingdom.capitalY) < 3.2) {
+          const defenders = this.queryNearbyActors(enemyKingdom.capitalX, enemyKingdom.capitalY, 7).filter(
+            (o) => o.species === 'human' && o.kingdomId === warEnemyId && (o.role === 'warrior' || o.role === 'king')
+          );
+          if (defenders.length === 0) {
+            for (let ti = 0; ti < this.size; ti++) {
+              if (this.territory[ti] === warEnemyId) this.territory[ti] = kingdom.id;
+            }
+            for (const b of this.buildings) {
+              if (b.kingdomId === warEnemyId) b.kingdomId = kingdom.id;
+            }
+            for (const citizen of this.actors) {
+              if (citizen.kingdomId === warEnemyId) {
+                citizen.kingdomId = kingdom.id;
+                if (citizen.role === 'king') citizen.role = 'settler';
+              }
+            }
+            kingdom.warsWon = (kingdom.warsWon ?? 0) + 1;
+            kingdom.gold += enemyKingdom.gold + 10;
+            kingdom.wood += enemyKingdom.wood;
+            kingdom.stone += enemyKingdom.stone;
+            this.fullRedraw = true;
+            this.addChronicle(
+              'war',
+              `¡${kingdom.name} conquistó y anexó por completo a ${enemyKingdom.name}!`,
+              enemyKingdom.capitalX,
+              enemyKingdom.capitalY
+            );
+            this.emitBurst(enemyKingdom.capitalX, enemyKingdom.capitalY, kingdom.color, 26);
+            this.kingdoms.delete(warEnemyId);
+            sound.playKingdomFounded();
+            return;
+          }
+        }
+
+        if (!moved && (kingdom.techs.includes('navigation') || Math.random() < 0.04)) {
           a.onBoat = true;
           a.targetX = enemyKingdom.capitalX;
           a.targetY = enemyKingdom.capitalY;

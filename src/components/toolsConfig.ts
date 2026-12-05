@@ -21,6 +21,7 @@ import {
   Sparkles,
   Sprout,
   Sun,
+  Swords,
   Trees,
   Users,
   Waves,
@@ -199,6 +200,14 @@ export const GOD_TOOLS: ToolDef[] = [
   },
 
   // Caos y Fantasía
+  {
+    id: 'spark_war',
+    category: 'chaos',
+    label: 'Provocar Guerra',
+    desc: 'Haz clic sobre una nación para desatar una guerra contra su vecino más cercano.',
+    icon: Swords,
+    continuous: false,
+  },
   {
     id: 'storm_cloud',
     category: 'chaos',

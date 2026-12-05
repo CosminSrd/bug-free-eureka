@@ -477,41 +477,55 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
           <div className="section-block">
             {kingdomsList.length === 0 ? (
               <p style={{ color: 'var(--ink-secondary)', fontSize: '0.82rem' }}>
-                Aún no se han fundado reinos. Suelta algunos humanos en tierra fértil y espera unos instantes a que enciendan su primera hoguera.
+                Aún no se han fundado naciones. Suelta algunos humanos en tierra fértil y espera unos instantes a que enciendan su primera hoguera.
               </p>
             ) : (
               kingdomsList.map((k) => {
                 const king = k.kingId ? world.actors.find((a) => a.id === k.kingId) : undefined;
-                const wars = Object.entries(k.relations)
-                  .filter(([, rel]) => rel === 'war')
-                  .map(([oid]) => world.kingdoms.get(Number(oid))?.name)
-                  .filter(Boolean);
+                const warIds = Object.entries(k.relations)
+                  .filter(([oid, rel]) => rel === 'war' && world.kingdoms.has(Number(oid)))
+                  .map(([oid]) => Number(oid));
+                const warNames = warIds.map((id) => world.kingdoms.get(id)?.name).filter(Boolean);
+
+                const findNearestRival = () => {
+                  let bestId = 0;
+                  let bestD = 99999;
+                  world.kingdoms.forEach((other) => {
+                    if (other.id === k.id || k.relations[other.id] === 'war') return;
+                    const d = Math.hypot(other.capitalX - k.capitalX, other.capitalY - k.capitalY);
+                    if (d < bestD) {
+                      bestD = d;
+                      bestId = other.id;
+                    }
+                  });
+                  return bestId;
+                };
 
                 return (
                   <div
                     key={k.id}
                     className="list-item-card"
-                    onClick={() => onCenterCamera(k.capitalX, k.capitalY, 22)}
+                    onClick={() => onCenterCamera(k.capitalX, k.capitalY, 16)}
                   >
                     <div className="kingdom-header">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span className="kingdom-swatch" style={{ backgroundColor: k.color }} />
                         <strong style={{ fontSize: '0.9rem' }}>{k.name}</strong>
                       </div>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.76rem', color: 'var(--ink-secondary)' }}>
-                        {k.population} hab.
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.74rem', color: 'var(--ink-secondary)' }}>
+                        {k.population} hab · ⚔ {k.soldiers ?? 0}
                       </span>
                     </div>
                     <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)', fontStyle: 'italic' }}>
-                      “{k.motto}” · {king ? `Monarca ${king.name}` : 'Consejo Tribal'}
+                      “{k.motto}” · {king ? `Monarca ${king.name}` : 'Consejo'}
                     </div>
-                    <div style={{ display: 'flex', gap: 10, fontSize: '0.73rem', color: 'var(--ink-secondary)', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem', color: 'var(--ink-secondary)', flexWrap: 'wrap' }}>
+                      <span>🗺️ {k.territoryTiles ?? 0} km²</span>
                       <span>🌾 {k.food}</span>
                       <span>🪵 {k.wood}</span>
                       <span>🪨 {k.stone}</span>
-                      <span>⚔️ {k.iron}</span>
                       <span>🪙 {k.gold}</span>
-                      {k.astral > 0 && <span>✨ {k.astral}</span>}
+                      {(k.warsWon ?? 0) > 0 && <span>🏆 {k.warsWon}</span>}
                     </div>
                     <div className="traits-wrap">
                       {k.techs.length === 0 ? (
@@ -526,9 +540,37 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                         ))
                       )}
                     </div>
-                    {wars.length > 0 && (
+                    {warNames.length > 0 && (
                       <div style={{ fontSize: '0.72rem', color: 'var(--accent-ember)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <Shield size={12} /> En guerra contra: {wars.join(', ')}
+                        <Shield size={12} /> En guerra contra: {warNames.join(', ')}
+                      </div>
+                    )}
+                    {kingdomsList.length >= 2 && (
+                      <div style={{ display: 'flex', gap: 6, marginTop: 2 }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="save-load-btn"
+                          style={{ backgroundColor: 'rgba(239, 100, 76, 0.2)', color: '#ff907d' }}
+                          onClick={() => {
+                            const rival = findNearestRival();
+                            if (rival > 0) {
+                              world.declareWar(k.id, rival);
+                              onForceRefresh();
+                            }
+                          }}
+                        >
+                          <Swords size={11} /> Declarar guerra
+                        </button>
+                        {warIds.length > 0 && (
+                          <button
+                            className="save-load-btn"
+                            onClick={() => {
+                              warIds.forEach((oid) => world.makePeace(k.id, oid));
+                              onForceRefresh();
+                            }}
+                          >
+                            Firmar paz
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
