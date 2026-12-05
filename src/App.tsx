@@ -93,12 +93,15 @@ export default function App() {
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [zoomDisplay, setZoomDisplay] = useState<number>(Math.round(camRef.current.zoom));
   const [isGrabbing, setIsGrabbing] = useState<boolean>(false);
+  const [panModifierHeld, setPanModifierHeld] = useState<boolean>(false);
   const [, setUiTick] = useState<number>(0);
 
   const [stats, setStats] = useState<WorldSnapshotStats>(() => worldRef.current!.getSnapshotStats());
 
   const hoverReadoutRef = useRef<HTMLDivElement | null>(null);
   const perfBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const panModifierRef = useRef(false);
+  const panVelRef = useRef({ vx: 0, vy: 0, lastMoveMs: 0 });
   const simSpeedRef = useRef(simSpeed);
   simSpeedRef.current = simSpeed;
   const activeToolRef = useRef(activeTool);
@@ -286,7 +289,7 @@ export default function App() {
           }
         }
 
-        // Follow tracked actor smoothly
+        // Follow tracked actor smoothly or apply smooth pan inertia
         if (followActorRef.current !== null) {
           const target = world.actors.find((a) => a.id === followActorRef.current);
           if (target) {
@@ -294,6 +297,18 @@ export default function App() {
             camRef.current.y += (target.y - camRef.current.y) * 0.18;
           } else {
             setFollowActorId(null);
+          }
+        } else if (!pointerStateRef.current.isDown) {
+          const vel = panVelRef.current;
+          if (Math.abs(vel.vx) > 0.015 || Math.abs(vel.vy) > 0.015) {
+            camRef.current.x += vel.vx;
+            camRef.current.y += vel.vy;
+            vel.vx *= 0.84;
+            vel.vy *= 0.84;
+            clampCamera();
+          } else if (vel.vx !== 0 || vel.vy !== 0) {
+            vel.vx = 0;
+            vel.vy = 0;
           }
         }
 
@@ -307,6 +322,7 @@ export default function App() {
             showKingdomBorders: showBordersRef.current,
             showClouds: showCloudsRef.current,
             maxVisibleActors: maxVisibleActorsRef.current,
+            suppressBrush: panModifierRef.current,
           });
         }
 
@@ -349,6 +365,12 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
+      if (e.key === 'Control' || e.key === 'Meta') {
+        if (!panModifierRef.current) {
+          panModifierRef.current = true;
+          setPanModifierHeld(true);
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleQuickSave();
@@ -365,7 +387,17 @@ export default function App() {
       else if (k === '4') setSimSpeed(20);
       else if (k === '+' || k === '=') setZoom(camRef.current.zoom * 1.25);
       else if (k === '-') setZoom(camRef.current.zoom / 1.25);
-      else if (k === '0' && worldRef.current) fitMapToScreen(worldRef.current);
+      else if (k === '[') {
+        setBrushRadius((prev) => {
+          const idx = BRUSH_SIZES.indexOf(prev);
+          return BRUSH_SIZES[Math.max(0, idx - 1)];
+        });
+      } else if (k === ']') {
+        setBrushRadius((prev) => {
+          const idx = BRUSH_SIZES.indexOf(prev);
+          return BRUSH_SIZES[Math.min(BRUSH_SIZES.length - 1, idx + 1)];
+        });
+      } else if (k === '0' && worldRef.current) fitMapToScreen(worldRef.current);
       else if (k === 'escape' || k === 'm') {
         setActiveCategory('inspect');
         setActiveTool('inspect');
@@ -373,9 +405,17 @@ export default function App() {
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key.toLowerCase());
+      if (e.key === 'Control' || e.key === 'Meta') {
+        panModifierRef.current = false;
+        setPanModifierHeld(false);
+      }
     };
     const onBlur = () => {
       keysRef.current.clear();
+      panModifierRef.current = false;
+      setPanModifierHeld(false);
+      panVelRef.current.vx = 0;
+      panVelRef.current.vy = 0;
       pointerStateRef.current.isDown = false;
       pointerStateRef.current.isPanning = false;
       activePointersRef.current.clear();
@@ -471,9 +511,15 @@ export default function App() {
     const shouldPan =
       e.button === 1 ||
       e.button === 2 ||
+      e.ctrlKey ||
+      e.metaKey ||
       e.shiftKey ||
       e.altKey ||
+      panModifierRef.current ||
       activeTool === 'inspect';
+
+    panVelRef.current.vx = 0;
+    panVelRef.current.vy = 0;
 
     if (shouldPan) {
       p.isPanning = true;
@@ -540,8 +586,12 @@ export default function App() {
 
     const p = pointerStateRef.current;
 
-    // Fast path when panning: incremental delta, zero React re-renders!
-    if (p.isDown && p.isPanning) {
+    // Fast path when panning (or holding Ctrl while dragging): incremental delta + smooth inertia!
+    if (p.isDown && (p.isPanning || e.ctrlKey || e.metaKey || panModifierRef.current)) {
+      if (!p.isPanning) {
+        p.isPanning = true;
+        setIsGrabbing(true);
+      }
       const stepX = e.clientX - p.lastX;
       const stepY = e.clientY - p.lastY;
       p.lastX = e.clientX;
@@ -550,8 +600,13 @@ export default function App() {
         p.moved = true;
       }
       if (followActorRef.current !== null) setFollowActorId(null);
-      camRef.current.x -= stepX / camRef.current.zoom;
-      camRef.current.y -= stepY / camRef.current.zoom;
+      const dx = -stepX / camRef.current.zoom;
+      const dy = -stepY / camRef.current.zoom;
+      camRef.current.x += dx;
+      camRef.current.y += dy;
+      panVelRef.current.vx = panVelRef.current.vx * 0.45 + dx * 0.55;
+      panVelRef.current.vy = panVelRef.current.vy * 0.45 + dy * 0.55;
+      panVelRef.current.lastMoveMs = performance.now();
       clampCamera();
       return;
     }
@@ -638,6 +693,10 @@ export default function App() {
       tryInspectAt(wx, wy);
     }
     if (activePointersRef.current.size === 0) {
+      if (performance.now() - panVelRef.current.lastMoveMs > 80) {
+        panVelRef.current.vx = 0;
+        panVelRef.current.vy = 0;
+      }
       p.isDown = false;
       p.isPanning = false;
       setIsGrabbing(false);
@@ -666,7 +725,11 @@ export default function App() {
   };
 
   const isDetailZoom = zoomDisplay >= DETAIL_ZOOM;
-  const canvasCursor = isGrabbing ? 'grabbing' : activeTool === 'inspect' ? 'grab' : 'crosshair';
+  const canvasCursor = isGrabbing
+    ? 'grabbing'
+    : activeTool === 'inspect' || panModifierHeld
+    ? 'grab'
+    : 'crosshair';
 
   return (
     <main className="world-shell">

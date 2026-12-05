@@ -7,27 +7,27 @@ export const TILE_PX = 6;
 export const DETAIL_ZOOM = 15;
 
 const TERRAIN_RGB: Record<number, [number, number, number]> = {
-  [Terrain.DeepWater]: [22, 58, 96],
-  [Terrain.ShallowWater]: [40, 106, 152],
-  [Terrain.Sand]: [224, 202, 146],
-  [Terrain.Grass]: [96, 160, 78],
-  [Terrain.ForestFloor]: [62, 122, 64],
-  [Terrain.Savanna]: [172, 164, 86],
-  [Terrain.Hills]: [122, 124, 112],
-  [Terrain.Mountain]: [92, 94, 98],
-  [Terrain.Snow]: [234, 242, 248],
-  [Terrain.Lava]: [242, 92, 34],
-  [Terrain.Ash]: [70, 66, 62],
-  [Terrain.FarmField]: [150, 132, 70],
-  [Terrain.Desert]: [228, 190, 122],
-  [Terrain.Tundra]: [148, 158, 136],
-  [Terrain.Enchanted]: [84, 196, 144],
-  [Terrain.Corrupted]: [68, 62, 82],
-  [Terrain.Infernal]: [118, 48, 38],
-  [Terrain.Mushroom]: [78, 146, 116],
-  [Terrain.Swamp]: [74, 108, 76],
-  [Terrain.Jungle]: [46, 128, 56],
-  [Terrain.Ice]: [188, 228, 248],
+  [Terrain.DeepWater]: [18, 64, 114],
+  [Terrain.ShallowWater]: [44, 128, 178],
+  [Terrain.Sand]: [234, 212, 150],
+  [Terrain.Grass]: [102, 174, 78],
+  [Terrain.ForestFloor]: [62, 130, 62],
+  [Terrain.Savanna]: [186, 172, 86],
+  [Terrain.Hills]: [126, 128, 118],
+  [Terrain.Mountain]: [90, 94, 102],
+  [Terrain.Snow]: [238, 246, 252],
+  [Terrain.Lava]: [250, 96, 32],
+  [Terrain.Ash]: [66, 62, 60],
+  [Terrain.FarmField]: [162, 140, 72],
+  [Terrain.Desert]: [236, 196, 124],
+  [Terrain.Tundra]: [152, 166, 146],
+  [Terrain.Enchanted]: [78, 208, 152],
+  [Terrain.Corrupted]: [66, 58, 86],
+  [Terrain.Infernal]: [128, 46, 36],
+  [Terrain.Mushroom]: [82, 158, 124],
+  [Terrain.Swamp]: [72, 112, 74],
+  [Terrain.Jungle]: [42, 138, 56],
+  [Terrain.Ice]: [192, 234, 252],
 };
 
 const FLOWER_COLORS: Array<[number, number, number]> = [
@@ -72,6 +72,7 @@ export interface RenderOptions {
   showKingdomBorders: boolean;
   showClouds: boolean;
   maxVisibleActors: number;
+  suppressBrush?: boolean;
 }
 
 interface CloudSprite {
@@ -156,6 +157,16 @@ export class PlanetRenderer {
         (ty > 0 && world.isLand(world.terrain[i - w])) ||
         (ty < h - 1 && world.isLand(world.terrain[i + w])));
 
+    // 2.5D WorldBox-style cliff rim when south neighbor is lower (shoreline, hills, mountains)
+    const southIdx = ty < h - 1 ? i + w : -1;
+    const southIsWater = southIdx >= 0 && land && !world.isLand(world.terrain[southIdx]);
+    const southCliff =
+      southIdx >= 0 &&
+      land &&
+      (southIsWater ||
+        (t === Terrain.Mountain && world.terrain[southIdx] !== Terrain.Mountain && world.terrain[southIdx] !== Terrain.Snow) ||
+        (t === Terrain.Hills && world.elevation[southIdx] < e - 0.08));
+
     const ht = hash2(tx, ty);
     const hasFlower = (t === Terrain.Grass && ht % 5 === 0) || (t === Terrain.Savanna && ht % 13 === 0);
     const flowerX = (ht >>> 4) % tp;
@@ -168,6 +179,18 @@ export class PlanetRenderer {
         let r = base[0] + shade + noise;
         let g = base[1] + shade + noise;
         let b = base[2] + shade + noise;
+
+        if (southCliff && py === tp - 1) {
+          const drop = southIsWater ? 34 : 26;
+          r -= drop;
+          g -= drop;
+          b -= drop * 0.8;
+        } else if (land && ty > 0 && !world.isLand(world.terrain[i - w]) && py === 0) {
+          // Subtle warm sunlit north shoreline highlight
+          r += 16;
+          g += 14;
+          b += 10;
+        }
 
         if (t === Terrain.Grass || t === Terrain.ForestFloor || t === Terrain.Savanna) {
           if ((hash2(px + tx * 31, py + ty * 17) & 15) === 0) {
@@ -437,12 +460,21 @@ export class PlanetRenderer {
 
     const z = cam.zoom;
     const u = z / 8;
-    const offX = viewW / 2 - cam.x * z;
-    const offY = viewH / 2 - cam.y * z;
+    let shakeX = 0;
+    let shakeY = 0;
+    if (world.shakeIntensity > 0.25) {
+      shakeX = (Math.random() - 0.5) * world.shakeIntensity * 2;
+      shakeY = (Math.random() - 0.5) * world.shakeIntensity * 2;
+      world.shakeIntensity *= 0.86;
+    } else if (world.shakeIntensity > 0) {
+      world.shakeIntensity = 0;
+    }
+    const offX = viewW / 2 - cam.x * z + shakeX;
+    const offY = viewH / 2 - cam.y * z + shakeY;
     const tick = world.tickCount;
 
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#0a1520';
+    ctx.fillStyle = '#081320';
     ctx.fillRect(0, 0, viewW, viewH);
 
     const tx0 = Math.max(0, Math.floor(-offX / z) - 1);
@@ -458,8 +490,28 @@ export class PlanetRenderer {
       const rows = ty1 - ty0 + 1;
       ctx.drawImage(src, tx0 * tp, ty0 * tp, cols * tp, rows * tp, offX + tx0 * z, offY + ty0 * z, cols * z, rows * z);
 
-      // Fire & lava shimmer — O(k) over activeHazards instead of scanning 810k tiles!
+      // Subtle animated water wave shimmer (only visible viewport, strided for 60 FPS)
       const w = world.width;
+      if (z >= 5) {
+        const stride = z >= 14 ? 2 : 3;
+        const waveStep = Math.floor(this.frame / 14);
+        ctx.fillStyle = 'rgba(215, 245, 255, 0.22)';
+        const startX = tx0 - (tx0 % stride);
+        const startY = ty0 - (ty0 % stride);
+        for (let ty = startY; ty <= ty1; ty += stride) {
+          for (let tx = startX; tx <= tx1; tx += stride) {
+            if (tx < 0 || ty < 0) continue;
+            const t = world.terrain[ty * w + tx];
+            if (t !== Terrain.ShallowWater && t !== Terrain.DeepWater) continue;
+            if (((tx * 7 + ty * 13 + waveStep) & 7) === 0) {
+              const drift = Math.sin(this.frame * 0.045 + tx + ty) * z * 0.22;
+              ctx.fillRect(offX + tx * z + drift, offY + (ty + 0.45) * z, Math.max(2, z * 0.55), Math.max(1, z * 0.14));
+            }
+          }
+        }
+      }
+
+      // Fire & lava shimmer — O(k) over activeHazards instead of scanning 810k tiles!
       if (world.activeHazards.size > 0) {
         for (const i of world.activeHazards) {
           const tx = i % w;
@@ -498,6 +550,7 @@ export class PlanetRenderer {
           a.isFavorite ||
           a.role === 'king' ||
           a.species === 'dragon' ||
+          a.species === 'ufo' ||
           a.onBoat ||
           a.task === 'fighting'
         ) {
@@ -564,11 +617,26 @@ export class PlanetRenderer {
       }
     }
 
-    // Projectiles
+    // Projectiles with glowing motion trail
     for (const p of world.projectiles) {
+      const px = offX + p.x * z;
+      const py = offY + p.y * z;
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const s = Math.max(2, z * 0.28);
+      ctx.strokeStyle = p.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = Math.max(1.2, s * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(px - (dx / dist) * z * 1.1, py - (dy / dist) * z * 1.1);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px - s * 0.4, py - s * 0.4, s * 0.8, s * 0.8);
       ctx.fillStyle = p.color;
-      const s = Math.max(2, z * 0.25);
-      ctx.fillRect(offX + p.x * z - s / 2, offY + p.y * z - s / 2, s, s);
+      ctx.fillRect(px - s / 2, py - s / 2, s, s);
     }
 
     // Tornadoes
@@ -660,7 +728,7 @@ export class PlanetRenderer {
     // Clouds: shadows -> rain -> bodies
     if (opts.showClouds) this.drawClouds(ctx, world, offX, offY, z, viewW, viewH);
 
-    // World Age & Day/Night atmospheric tint
+    // World Age & Day/Night atmospheric tint + warm settlement glow at night
     const mapLeft = Math.max(0, offX);
     const mapTop = Math.max(0, offY);
     const mapW = Math.min(viewW, world.width * z);
@@ -674,10 +742,32 @@ export class PlanetRenderer {
     if (night > 0.01) {
       ctx.fillStyle = `rgba(10, 22, 48, ${night.toFixed(3)})`;
       ctx.fillRect(mapLeft, mapTop, mapW, mapH);
+
+      if (night > 0.04 && z >= 3) {
+        const prevComp = ctx.globalCompositeOperation;
+        ctx.globalCompositeOperation = 'lighter';
+        const glowAlpha = Math.min(0.32, night * 1.35);
+        for (const b of world.buildings) {
+          if (b.tx < tx0 - 2 || b.tx > tx1 + 2 || b.ty < ty0 - 2 || b.ty > ty1 + 2) continue;
+          if (b.type === 'mine' || b.type === 'farm') continue;
+          const gx = offX + (b.tx + 0.5) * z;
+          const gy = offY + (b.ty + 0.5) * z;
+          const gr = (b.type === 'hall' ? 2.8 : b.type === 'campfire' || b.type === 'forge' ? 2.2 : 1.6) * z;
+          const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+          grad.addColorStop(0, `rgba(255, 198, 92, ${glowAlpha.toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(255, 160, 48, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = prevComp;
+      }
     }
 
-    // Brush preview
+    // Brush preview (hidden while Ctrl-panning or in non-brush tools)
     if (
+      !opts.suppressBrush &&
       opts.hoverTile &&
       opts.activeTool !== 'inspect' &&
       opts.activeTool !== 'world_peace' &&
@@ -1517,6 +1607,24 @@ export class PlanetRenderer {
           ctx.fill();
         }
       }
+    }
+
+    // Combat spark & crisp mini HP bar for wounded/fighting units
+    if (a.task === 'fighting' && (tick + a.id) % 10 < 4) {
+      ctx.fillStyle = '#fff3b0';
+      ctx.fillRect(sx + f * 2.4 * uu, sy - 5.2 * uu, 1.4 * uu, 0.5 * uu);
+      ctx.fillRect(sx + f * 2.8 * uu, sy - 5.6 * uu, 0.5 * uu, 1.4 * uu);
+    }
+    if ((a.hp < a.maxHp * 0.95 || a.task === 'fighting') && z >= 10) {
+      const bw = 4.6 * uu;
+      const bh = Math.max(1.5, 0.75 * uu);
+      const bx = sx - bw / 2;
+      const by = sy - (a.role === 'king' ? 10.8 : 9.4) * uu;
+      const pct = Math.max(0, Math.min(1, a.hp / a.maxHp));
+      ctx.fillStyle = 'rgba(10, 14, 20, 0.72)';
+      ctx.fillRect(bx - 0.5, by - 0.5, bw + 1, bh + 1);
+      ctx.fillStyle = pct > 0.5 ? '#66e078' : pct > 0.25 ? '#f5c242' : '#ff5252';
+      ctx.fillRect(bx, by, bw * pct, bh);
     }
   }
 

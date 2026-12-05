@@ -182,6 +182,7 @@ export class PlanetWorld {
   public territory: Uint16Array;
 
   public fullRedraw = true;
+  public shakeIntensity = 0;
   public dirtyFlags: Uint8Array;
   public dirtyList: number[] = [];
   public activeHazards: Set<number> = new Set();
@@ -1071,6 +1072,7 @@ export class PlanetWorld {
 
     if (tool === 'earthquake') {
       sound.playExplosion(true);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 10);
       let ex = cx;
       let ey = cy;
       let ang = Math.random() * Math.PI * 2;
@@ -1110,6 +1112,7 @@ export class PlanetWorld {
 
     if (tool === 'lightning') {
       sound.playExplosion(false);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 4.5);
       this.lightningStrike(worldX, worldY, Math.max(3, brushRadius * 1.4), 85);
       return;
     }
@@ -1118,6 +1121,7 @@ export class PlanetWorld {
       sound.playExplosion(true);
       const isNuke = tool === 'nuke';
       const isAnti = tool === 'antimatter';
+      this.shakeIntensity = Math.max(this.shakeIntensity, isNuke ? 16 : isAnti ? 13 : tool === 'meteor' ? 11 : 6.5);
       const r = isNuke ? Math.max(10, brushRadius * 2 + 8) : isAnti ? Math.max(7, brushRadius * 2 + 4) : tool === 'meteor' ? Math.max(5, brushRadius + 3) : Math.max(3, brushRadius + 1);
       this.emitBurst(worldX, worldY, isAnti ? '#b388ff' : isNuke ? '#ffeb7a' : '#ff7b3b', isNuke ? 65 : 36);
       this.particles.push({
