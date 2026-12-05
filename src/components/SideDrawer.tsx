@@ -547,7 +547,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       </div>
                     )}
                     {kingdomsList.length >= 2 && (
-                      <div style={{ display: 'flex', gap: 6, marginTop: 2 }} onClick={(e) => e.stopPropagation()}>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 2, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                         <button
                           className="save-load-btn"
                           style={{ backgroundColor: 'rgba(239, 100, 76, 0.2)', color: '#ff907d' }}
@@ -559,7 +559,20 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                             }
                           }}
                         >
-                          <Swords size={11} /> Declarar guerra
+                          <Swords size={11} /> Guerra
+                        </button>
+                        <button
+                          className="save-load-btn"
+                          style={{ backgroundColor: 'rgba(106, 209, 138, 0.18)', color: '#7ee09b' }}
+                          onClick={() => {
+                            const ally = findNearestRival();
+                            if (ally > 0) {
+                              world.makeAlliance(k.id, ally);
+                              onForceRefresh();
+                            }
+                          }}
+                        >
+                          Alianza
                         </button>
                         {warIds.length > 0 && (
                           <button
@@ -569,7 +582,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                               onForceRefresh();
                             }}
                           >
-                            Firmar paz
+                            Paz
                           </button>
                         )}
                       </div>

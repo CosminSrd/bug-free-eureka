@@ -137,12 +137,14 @@ export default function App() {
     setSaves(list);
   }, []);
 
+  const formatZoom = (z: number) => (z < 10 ? Number(z.toFixed(1)) : Math.round(z));
+
   const fitMapToScreen = useCallback((w: PlanetWorld) => {
     const fitX = (window.innerWidth * 0.94) / w.width;
     const fitY = (window.innerHeight * 0.8) / w.height;
     const z = Math.max(MIN_ZOOM, Math.min(14, Math.min(fitX, fitY)));
     camRef.current = { x: w.width / 2, y: w.height / 2, zoom: z };
-    setZoomDisplay(Math.round(z));
+    setZoomDisplay(formatZoom(z));
     setFollowActorId(null);
   }, []);
 
@@ -156,7 +158,7 @@ export default function App() {
   const setZoom = useCallback((nextZoom: number) => {
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
     camRef.current.zoom = clamped;
-    setZoomDisplay(Math.round(clamped));
+    setZoomDisplay(formatZoom(clamped));
   }, []);
 
   const centerCamera = useCallback((x: number, y: number, zoom?: number) => {
@@ -165,10 +167,11 @@ export default function App() {
     if (zoom !== undefined) {
       const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
       camRef.current.zoom = z;
-      setZoomDisplay(Math.round(z));
+      setZoomDisplay(formatZoom(z));
     }
+    clampCamera();
     setFollowActorId(null);
-  }, []);
+  }, [clampCamera]);
 
   const replaceWorld = useCallback(
     (nextWorld: PlanetWorld) => {
@@ -333,12 +336,21 @@ export default function App() {
       else if (k === '+' || k === '=') setZoom(camRef.current.zoom * 1.25);
       else if (k === '-') setZoom(camRef.current.zoom / 1.25);
       else if (k === '0' && worldRef.current) fitMapToScreen(worldRef.current);
+      else if (k === 'escape' || k === 'm') {
+        setActiveCategory('inspect');
+        setActiveTool('inspect');
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key.toLowerCase());
     };
     const onBlur = () => {
       keysRef.current.clear();
+      pointerStateRef.current.isDown = false;
+      pointerStateRef.current.isPanning = false;
+      activePointersRef.current.clear();
+      pinchStateRef.current = null;
+      setIsGrabbing(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -350,23 +362,31 @@ export default function App() {
     };
   }, [fitMapToScreen, handleQuickSave, setZoom]);
 
-  // Non-passive smooth wheel zoom (works smoothly on both mouse wheels and trackpads)
+  // Non-passive smooth wheel handler: 2-finger trackpad swipe pans, mouse wheel & pinch zoom!
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      // Trackpad 2-finger horizontal/diagonal swipe -> pan camera smoothly
+      if (!e.ctrlKey && Math.abs(e.deltaX) > 1) {
+        if (followActorRef.current !== null) setFollowActorId(null);
+        camRef.current.x += e.deltaX / camRef.current.zoom;
+        camRef.current.y += e.deltaY / camRef.current.zoom;
+        clampCamera();
+        return;
+      }
+      // Mouse wheel or trackpad pinch -> zoom toward cursor
       const before = screenToWorld(e.clientX, e.clientY);
-      // Normalize delta across mouse wheel and trackpad
       const rawDelta = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
-      const factor = Math.max(0.76, Math.min(1.32, Math.exp(-rawDelta * 0.002)));
+      const factor = Math.max(0.76, Math.min(1.32, Math.exp(-rawDelta * 0.0022)));
       const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom * factor));
       camRef.current.zoom = nextZoom;
       const after = screenToWorld(e.clientX, e.clientY);
       camRef.current.x += before.wx - after.wx;
       camRef.current.y += before.wy - after.wy;
       clampCamera();
-      setZoomDisplay(Math.round(nextZoom));
+      setZoomDisplay(formatZoom(nextZoom));
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
@@ -438,6 +458,14 @@ export default function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Recover immediately if mouse button was released outside window
+    if (e.pointerType === 'mouse' && e.buttons === 0 && pointerStateRef.current.isDown) {
+      pointerStateRef.current.isDown = false;
+      pointerStateRef.current.isPanning = false;
+      activePointersRef.current.clear();
+      setIsGrabbing(false);
+    }
+
     // Update multi-touch pointer position
     if (activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -464,7 +492,7 @@ export default function App() {
         const after = screenToWorld(midX, midY);
         camRef.current.x += before.wx - after.wx;
         camRef.current.y += before.wy - after.wy;
-        setZoomDisplay(Math.round(nextZoom));
+        setZoomDisplay(formatZoom(nextZoom));
       }
 
       clampCamera();

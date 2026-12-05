@@ -661,6 +661,42 @@ export class PlanetWorld {
     return true;
   }
 
+  public makeAlliance(idA: number, idB: number): boolean {
+    if (idA === idB) return false;
+    const a = this.kingdoms.get(idA);
+    const b = this.kingdoms.get(idB);
+    if (!a || !b || a.relations[idB] === 'alliance') return false;
+    a.relations[idB] = 'alliance';
+    b.relations[idA] = 'alliance';
+    a.gold += 3;
+    b.gold += 3;
+    this.addChronicle('kingdom', `${a.name} y ${b.name} sellaron una Alianza Comercial.`, (a.capitalX + b.capitalX) / 2, (a.capitalY + b.capitalY) / 2);
+    sound.playBlessing();
+    return true;
+  }
+
+  private findAdjacentWater(tx: number, ty: number, towardX?: number, towardY?: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (!this.isWater(nx, ny)) continue;
+        const cx = nx + 0.5;
+        const cy = ny + 0.5;
+        if (towardX === undefined || towardY === undefined) return { x: cx, y: cy };
+        const d = Math.hypot(towardX - cx, towardY - cy);
+        if (d < bestD) {
+          bestD = d;
+          best = { x: cx, y: cy };
+        }
+      }
+    }
+    return best;
+  }
+
   // ---------- God powers ----------
   public applyGodTool(tool: GodToolId, worldX: number, worldY: number, brushRadius: number) {
     const cx = Math.floor(worldX);
@@ -1939,24 +1975,57 @@ export class PlanetWorld {
       return;
     }
 
-    // 2. Sailing
+    // 2. Sailing (strictly water-only: boats NEVER move over land!)
     if (a.onBoat) {
-      a.task = 'sailing';
-      const distToDest = Math.hypot(a.targetX - a.x, a.targetY - a.y);
-      this.moveTowards(a, a.targetX, a.targetY, speed, true);
-      const cx = Math.floor(a.x);
-      const cy = Math.floor(a.y);
-      if (distToDest < 2.2 && this.isWalkableLand(cx, cy)) {
+      const curX = Math.floor(a.x);
+      const curY = Math.floor(a.y);
+      if (!this.isWater(curX, curY)) {
         a.onBoat = false;
-        if (this.territory[this.idx(cx, cy)] === 0 && a.kingdomId > 0) {
-          if (Math.random() < 0.45 && this.kingdoms.size < this.maxKingdoms) {
+        return;
+      }
+      a.task = 'sailing';
+      const dx = a.targetX - a.x;
+      const dy = a.targetY - a.y;
+      const distToDest = Math.hypot(dx, dy);
+      if (distToDest < 0.25) {
+        a.onBoat = false;
+        return;
+      }
+      const step = Math.min(speed, distToDest);
+      const nx = a.x + (dx / distToDest) * step;
+      const ny = a.y + (dy / distToDest) * step;
+      const ntx = Math.floor(nx);
+      const nty = Math.floor(ny);
+
+      if (this.isWater(ntx, nty)) {
+        a.vx = (dx / distToDest) * step;
+        a.vy = (dy / distToDest) * step;
+        a.x = nx;
+        a.y = ny;
+        return;
+      }
+
+      if (this.isWalkableLand(ntx, nty)) {
+        // Reached shore! Disembark onto walkable land
+        a.x = nx;
+        a.y = ny;
+        a.onBoat = false;
+        if (this.territory[this.idx(ntx, nty)] === 0 && a.kingdomId > 0) {
+          const home = this.kingdoms.get(a.kingdomId);
+          const farFromHome = !home || Math.hypot(home.capitalX - nx, home.capitalY - ny) > 26;
+          if (farFromHome && Math.random() < 0.4 && this.kingdoms.size < this.maxKingdoms) {
             a.kingdomId = 0;
             this.foundNewKingdom(a);
           } else {
-            this.claimTerritory(cx, cy, a.kingdomId, 5);
+            this.claimTerritory(ntx, nty, a.kingdomId, 5);
           }
         }
+        return;
       }
+
+      // Blocked by map edge or lava -> pick a nearby water or land tile
+      a.targetX = a.x + (Math.random() - 0.5) * 16;
+      a.targetY = a.y + (Math.random() - 0.5) * 16;
       return;
     }
 
@@ -2097,15 +2166,23 @@ export class PlanetWorld {
             );
             this.emitBurst(enemyKingdom.capitalX, enemyKingdom.capitalY, kingdom.color, 26);
             this.kingdoms.delete(warEnemyId);
+            this.kingdoms.forEach((other) => {
+              delete other.relations[warEnemyId];
+            });
             sound.playKingdomFounded();
             return;
           }
         }
 
-        if (!moved && (kingdom.techs.includes('navigation') || Math.random() < 0.04)) {
-          a.onBoat = true;
-          a.targetX = enemyKingdom.capitalX;
-          a.targetY = enemyKingdom.capitalY;
+        if (!moved && (kingdom.techs.includes('navigation') || Math.random() < 0.08)) {
+          const water = this.findAdjacentWater(Math.floor(a.x), Math.floor(a.y), enemyKingdom.capitalX, enemyKingdom.capitalY);
+          if (water) {
+            a.x = water.x;
+            a.y = water.y;
+            a.onBoat = true;
+            a.targetX = enemyKingdom.capitalX;
+            a.targetY = enemyKingdom.capitalY;
+          }
         }
         return;
       }
@@ -2119,9 +2196,10 @@ export class PlanetWorld {
             [{ x: kingdom.capitalX, y: kingdom.capitalY }],
             30
           );
-          if (spot) {
-            a.x = dock.tx + 0.5;
-            a.y = dock.ty + 0.5;
+          const water = spot ? this.findAdjacentWater(dock.tx, dock.ty, spot.x, spot.y) : null;
+          if (spot && water) {
+            a.x = water.x;
+            a.y = water.y;
             a.onBoat = true;
             a.targetX = spot.x;
             a.targetY = spot.y;

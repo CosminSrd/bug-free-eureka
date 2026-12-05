@@ -672,7 +672,7 @@ export class PlanetRenderer {
         const sx = offX + k.capitalX * z;
         const sy = offY + k.capitalY * z - Math.max(26, z * 2.4);
         if (sx < -80 || sx > viewW + 80 || sy < -40 || sy > viewH + 40) return;
-        const atWar = Object.values(k.relations).some((r) => r === 'war');
+        const atWar = Object.entries(k.relations).some(([oid, r]) => r === 'war' && world.kingdoms.has(Number(oid)));
         const label = `${atWar ? '⚔ ' : ''}${k.name} · ${k.population}`;
         const bw = ctx.measureText(label).width + 26;
         ctx.fillStyle = atWar ? 'rgba(34, 16, 18, 0.9)' : 'rgba(15, 22, 32, 0.84)';
