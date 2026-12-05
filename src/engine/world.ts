@@ -1,39 +1,69 @@
 import { sound } from './audio';
 import { mulberry32, Noise2D } from './noise';
-import { HERITABLE_TRAITS, ResourceType, TECH_META, Terrain, treeKindForTerrain } from './types';
+import {
+  CIV_RACES,
+  DEFAULT_WORLD_LAWS,
+  HERITABLE_TRAITS,
+  isCivilizedSpecies,
+  RACE_META,
+  ResourceType,
+  TECH_META,
+  Terrain,
+  treeKindForTerrain,
+  WORLD_AGE_ORDER,
+  WORLD_AGES,
+} from './types';
 import type {
   Actor,
   Building,
   BuildingType,
   ChronicleEvent,
+  CivRace,
   Cloud,
   CloudKind,
   FloraStats,
   GodToolId,
+  HistoryPoint,
   Kingdom,
   MapPreset,
   Particle,
   Projectile,
   Species,
   TechId,
+  Tornado,
   TraitId,
   TreeKind,
+  WorldAgeId,
+  WorldLaws,
   WorldSaveData,
   WorldSnapshotStats,
 } from './types';
 
-const HUMAN_NAMES = [
-  'Ael', 'Kael', 'Lyra', 'Orin', 'Nora', 'Tarek', 'Sora', 'Vael', 'Mira', 'Darian',
-  'Elia', 'Ronan', 'Zara', 'Bram', 'Iris', 'Cael', 'Nia', 'Theron', 'Alba', 'Gael',
-  'Yuna', 'Eirik', 'Luma', 'Kora', 'Hugo', 'Vega', 'Enzo', 'Noa', 'Leo', 'Aria',
-  'Inés', 'Bruno', 'Selene', 'Iker', 'Maia', 'Teo', 'Lía', 'Dante', 'Olga', 'Rui',
-];
+const RACE_NAMES: Record<CivRace, string[]> = {
+  human: [
+    'Ael', 'Kael', 'Lyra', 'Orin', 'Nora', 'Tarek', 'Sora', 'Vael', 'Mira', 'Darian',
+    'Elia', 'Ronan', 'Zara', 'Bram', 'Iris', 'Cael', 'Nia', 'Theron', 'Alba', 'Gael',
+    'Inés', 'Bruno', 'Selene', 'Iker', 'Maia', 'Teo', 'Lía', 'Dante', 'Olga', 'Rui',
+  ],
+  elf: [
+    'Sylva', 'Aeren', 'Luthien', 'Thalor', 'Faelar', 'Elara', 'Caelum', 'Nienna', 'Elowen', 'Soren',
+    'Galen', 'Vanya', 'Aelar', 'Iriel', 'Lorien', 'Naeris', 'Sariel', 'Talia', 'Rael', 'Mirel',
+  ],
+  orc: [
+    'Grom', 'Uruk', 'Krag', 'Azog', 'Thrall', 'Durok', 'Morg', 'Zug', 'Skar', 'Ghor',
+    'Ruk', 'Brog', 'Vorg', 'Drak', 'Korg', 'Grish', 'Narg', 'Tusk', 'Urg', 'Shag',
+  ],
+  dwarf: [
+    'Thorin', 'Balin', 'Gimli', 'Dain', 'Brokk', 'Dori', 'Gloin', 'Bofur', 'Thror', 'Kili',
+    'Fili', 'Nori', 'Oin', 'Durin', 'Bramli', 'Hilda', 'Astrid', 'Runa', 'Bryn', 'Torin',
+  ],
+};
 
 const KINGDOM_NAMES = [
   'Solaria', 'Valdor', 'Aethel', 'Eldoria', 'Kaelia', 'Nym', 'Oakhaven', 'Draken',
   'Aurelia', 'Vesperia', 'Thalassa', 'Cinderhold', 'Verdania', 'Borealis', 'Numen', 'Zephira',
   'Ostara', 'Marisol', 'Brumal', 'Ithria', 'Nordheim', 'Alhambra', 'Korsakov', 'Caldera',
-  'Iberia', 'Atlantia', 'Sylvania', 'Valhalla',
+  'Lothlorien', 'Khazad', 'Mordrak', 'Sylvania', 'Valhalla', 'Iberia', 'Atlantia', 'Gondar',
 ];
 
 const KINGDOM_MOTTOS = [
@@ -70,21 +100,39 @@ const KINGDOM_PALETTE: Array<{ hex: string; rgb: [number, number, number] }> = [
   { hex: '#eb9486', rgb: [235, 148, 134] },
 ];
 
-const SKIN_TONES = ['#f5d0b5', '#e6b894', '#c9936b', '#9e6b47', '#734a2e'];
-const HAIR_COLORS = ['#2b1e16', '#593a24', '#b87d3b', '#d9b568', '#3c3f47', '#8c3b2b'];
+const SKIN_BY_RACE: Record<CivRace, string[]> = {
+  human: ['#f5d0b5', '#e6b894', '#c9936b', '#9e6b47', '#734a2e'],
+  elf: ['#f7e3d0', '#f0d4bc', '#e8c7a9'],
+  orc: ['#6d9454', '#587d42', '#7ba35c', '#4d6e3a'],
+  dwarf: ['#e8be9e', '#d6a482', '#c48f6c'],
+};
+
+const HAIR_BY_RACE: Record<CivRace, string[]> = {
+  human: ['#2b1e16', '#593a24', '#b87d3b', '#d9b568', '#3c3f47', '#8c3b2b'],
+  elf: ['#f5e7a8', '#e6eef2', '#d4b46a', '#c9d9a3'],
+  orc: ['#1c1c1e', '#2e241d', '#3b332c'],
+  dwarf: ['#b85828', '#8c3b22', '#c78c38', '#4a3525', '#c8ccd0'],
+};
 
 const SPECIES_BASE: Record<Species, { hp: number; maxAge: number; name: string }> = {
-  human: { hp: 100, maxAge: 80, name: 'Humano' },
+  human: { hp: 100, maxAge: 78, name: 'Humano' },
+  elf: { hp: 95, maxAge: 165, name: 'Elfo' },
+  orc: { hp: 140, maxAge: 64, name: 'Orco' },
+  dwarf: { hp: 130, maxAge: 120, name: 'Enano' },
   sheep: { hp: 45, maxAge: 32, name: 'Oveja' },
   deer: { hp: 55, maxAge: 30, name: 'Ciervo' },
   wolf: { hp: 75, maxAge: 38, name: 'Lobo Gris' },
   bear: { hp: 170, maxAge: 46, name: 'Oso Pardo' },
   fish: { hp: 12, maxAge: 16, name: 'Pez' },
   zombie: { hp: 95, maxAge: 999, name: 'Caminante' },
-  dragon: { hp: 650, maxAge: 999, name: 'Ignis el Antiguo' },
+  skeleton: { hp: 85, maxAge: 999, name: 'Esqueleto' },
+  demon: { hp: 220, maxAge: 999, name: 'Demonio' },
+  mage: { hp: 210, maxAge: 400, name: 'Mago Blanco' },
+  dragon: { hp: 700, maxAge: 999, name: 'Ignis el Antiguo' },
+  ufo: { hp: 520, maxAge: 999, name: 'OVNI Estelar' },
 };
 
-const CELL = 8; // spatial hash cell size in tiles
+const CELL = 8;
 
 export function randomSeed(): number {
   return Math.floor(Math.random() * 900000) + 1000;
@@ -133,7 +181,6 @@ export class PlanetWorld {
   public lavaHeat: Uint8Array;
   public territory: Uint16Array;
 
-  // Render invalidation (consumed by PlanetRenderer)
   public fullRedraw = true;
   public dirtyFlags: Uint8Array;
   public dirtyList: number[] = [];
@@ -143,10 +190,16 @@ export class PlanetWorld {
   public buildings: Building[] = [];
   public kingdoms: Map<number, Kingdom> = new Map();
   public clouds: Cloud[] = [];
+  public tornadoes: Tornado[] = [];
   public particles: Particle[] = [];
   public projectiles: Projectile[] = [];
   public chronicles: ChronicleEvent[] = [];
+  public history: HistoryPoint[] = [];
   public wind = { angle: 0.3, speed: 0.035 };
+
+  public laws: WorldLaws = { ...DEFAULT_WORLD_LAWS };
+  public worldAge: WorldAgeId = 'hope';
+  public grabbedActorIds: Set<number> = new Set();
 
   public tickCount = 0;
   public year = 1;
@@ -156,7 +209,9 @@ export class PlanetWorld {
   public startFocus: { x: number; y: number } | null = null;
 
   public speciesCount: Record<Species, number> = {
-    human: 0, sheep: 0, deer: 0, wolf: 0, bear: 0, fish: 0, zombie: 0, dragon: 0,
+    human: 0, elf: 0, orc: 0, dwarf: 0,
+    sheep: 0, deer: 0, wolf: 0, bear: 0, fish: 0,
+    zombie: 0, skeleton: 0, demon: 0, mage: 0, dragon: 0, ufo: 0,
   };
 
   private nextActorId = 1;
@@ -190,11 +245,10 @@ export class PlanetWorld {
     }
 
     if (!opts.skipGeneration) {
-      this.generateWorld(opts.preset ?? 'archipelago', opts.seed ?? randomSeed(), opts.emptyLife ?? false);
+      this.generateWorld(opts.preset ?? 'continents', opts.seed ?? randomSeed(), opts.emptyLife ?? false);
     }
   }
 
-  // Scales caps & counts with map area (reference: 192x120)
   private get areaFactor(): number {
     return this.size / (192 * 120);
   }
@@ -231,7 +285,6 @@ export class PlanetWorld {
     return t === Terrain.DeepWater || t === Terrain.ShallowWater;
   }
 
-  // ---------- Render invalidation helpers ----------
   public markTile(tx: number, ty: number) {
     for (let dy = -1; dy <= 1; dy++) {
       const y = ty + dy;
@@ -280,9 +333,12 @@ export class PlanetWorld {
     this.buildings = [];
     this.kingdoms.clear();
     this.clouds = [];
+    this.tornadoes = [];
     this.particles = [];
     this.projectiles = [];
     this.chronicles = [];
+    this.history = [];
+    this.grabbedActorIds.clear();
     this.countSpecies();
     this.fireTimer.fill(0);
     this.lavaHeat.fill(0);
@@ -293,12 +349,12 @@ export class PlanetWorld {
     this.year = 1;
     this.tickCount = 0;
     this.dayProgress = 0.3;
+    this.worldAge = 'hope';
     this.wind = { angle: rand() * Math.PI * 2, speed: 0.03 + rand() * 0.015 };
 
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const i = this.idx(x, y);
-        // Normalized feature coordinates => bigger maps get bigger continents & biome zones
         const fx = (x / this.width) * 176 * featureScale;
         const fy = (y / this.height) * 112 * featureScale;
         const nx = (x / this.width) * 2 - 1;
@@ -326,7 +382,6 @@ export class PlanetWorld {
           e = Math.max(base * 0.85 + ring * 0.42, centerCrater * 0.95) - Math.pow(edgeDist, 3) * 0.4;
         }
 
-        // Fine tile-level coastline detail
         e += (detailNoise.sample(x * 0.19, y * 0.19) - 0.5) * 0.035;
         e = Math.max(0, Math.min(1, e));
 
@@ -352,7 +407,7 @@ export class PlanetWorld {
       }
     }
 
-    const cloudCount = Math.min(40, Math.max(5, Math.round(this.size / 3200)));
+    const cloudCount = Math.min(36, Math.max(5, Math.round(this.size / 3600)));
     for (let c = 0; c < cloudCount; c++) {
       this.clouds.push(this.createCloud(rand() * this.width, rand() * this.height, undefined, undefined, rand));
     }
@@ -362,11 +417,12 @@ export class PlanetWorld {
       this.seedInitialEcosystem(rand);
     }
 
+    this.recordHistory();
     this.addChronicle(
       'miracle',
       emptyLife
         ? 'Un planeta virgen despertó en silencio, esperando tus primeras criaturas.'
-        : 'El mundo de Aethel nació de las aguas primordiales.',
+        : 'El mundo de Aethel nació en la Era de Esperanza.',
       this.width / 2,
       this.height / 2
     );
@@ -386,6 +442,7 @@ export class PlanetWorld {
       else if (t < 0.3) out = Terrain.Tundra;
       else if (m < 0.3) out = t > 0.6 ? Terrain.Desert : Terrain.Savanna;
       else if (m < 0.4 && t > 0.62) out = Terrain.Savanna;
+      else if (m > 0.68 && t > 0.62) out = Terrain.Jungle;
       else if (m > 0.56) out = Terrain.ForestFloor;
       else out = Terrain.Grass;
     } else if (e < 0.79) out = t < 0.12 ? Terrain.Snow : Terrain.Hills;
@@ -400,9 +457,11 @@ export class PlanetWorld {
       this.resources[i] = r;
       this.resourceAmount[i] = amt;
     };
-    if (t === Terrain.ForestFloor) {
+    if (t === Terrain.ForestFloor || t === Terrain.Jungle || t === Terrain.Enchanted || t === Terrain.Mushroom) {
       if (rand() < 0.5) put(ResourceType.Tree, 3 + Math.floor(rand() * 4));
       else if (rand() < 0.08) put(ResourceType.Berry, 3);
+    } else if (t === Terrain.Corrupted || t === Terrain.Infernal || t === Terrain.Swamp) {
+      if (rand() < 0.25) put(ResourceType.Tree, 3);
     } else if (t === Terrain.Grass) {
       if (clusterNoise > 0.62 && rand() < 0.26) put(ResourceType.Tree, 2 + Math.floor(rand() * 3));
       else if (rand() < 0.06) put(ResourceType.Berry, 3);
@@ -450,33 +509,33 @@ export class PlanetWorld {
   }
 
   private seedInitialEcosystem(rand: () => number) {
-    const fertile = (t: number) => t === Terrain.Grass || t === Terrain.ForestFloor;
-    const tribes =
-      this.width >= 600 ? 9 : this.width >= 480 ? 7 : this.width >= 360 ? 5 : this.width >= 240 ? 4 : 2;
+    const fertile = (t: number) => t === Terrain.Grass || t === Terrain.ForestFloor || t === Terrain.Jungle;
+    const tribes = this.width >= 600 ? 8 : this.width >= 480 ? 6 : this.width >= 360 ? 4 : 3;
     const minSep = Math.max(28, this.width * 0.16);
     const spots: Array<{ x: number; y: number }> = [];
     for (let k = 0; k < tribes; k++) {
+      const race: CivRace = CIV_RACES[k % CIV_RACES.length];
       const s = this.findSpot(rand, fertile, spots, minSep);
       if (!s) continue;
       spots.push(s);
       for (let n = 0; n < 7; n++) {
-        this.spawnActor('human', s.x + (rand() - 0.5) * 4, s.y + (rand() - 0.5) * 4);
+        this.spawnActor(race, s.x + (rand() - 0.5) * 4, s.y + (rand() - 0.5) * 4);
       }
     }
     this.startFocus = spots[0] ?? null;
 
-    const af = Math.min(3.5, this.areaFactor);
+    const af = Math.min(2.2, this.areaFactor);
     const spawnMany = (sp: Species, count: number, pred: (t: number) => boolean) => {
       for (let n = 0; n < count; n++) {
         const p = this.findSpot(rand, pred);
         if (p) this.spawnActor(sp, p.x, p.y);
       }
     };
-    spawnMany('sheep', Math.round(24 * af), (t) => t === Terrain.Grass || t === Terrain.Savanna);
-    spawnMany('deer', Math.round(20 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Grass || t === Terrain.Tundra);
-    spawnMany('wolf', Math.round(7 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Grass);
-    spawnMany('bear', Math.round(4 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Hills);
-    spawnMany('fish', Math.round(32 * af), (t) => t === Terrain.ShallowWater);
+    spawnMany('sheep', Math.round(22 * af), (t) => t === Terrain.Grass || t === Terrain.Savanna);
+    spawnMany('deer', Math.round(18 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Grass || t === Terrain.Tundra);
+    spawnMany('wolf', Math.round(6 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Grass);
+    spawnMany('bear', Math.round(3 * af), (t) => t === Terrain.ForestFloor || t === Terrain.Tundra || t === Terrain.Hills);
+    spawnMany('fish', Math.round(28 * af), (t) => t === Terrain.ShallowWater);
   }
 
   public addChronicle(category: ChronicleEvent['category'], text: string, x: number, y: number) {
@@ -484,12 +543,42 @@ export class PlanetWorld {
     if (this.chronicles.length > 120) this.chronicles.length = 120;
   }
 
+  public setWorldAge(age: WorldAgeId) {
+    if (this.worldAge === age) return;
+    this.worldAge = age;
+    this.addChronicle('miracle', `Comenzó la ${WORLD_AGES[age].name}.`, this.width / 2, this.height / 2);
+  }
+
+  private recordHistory() {
+    const stats = this.getSnapshotStats();
+    this.history.push({
+      year: this.year,
+      civPop: stats.humans,
+      kingdoms: stats.kingdoms,
+      animals: stats.animals,
+      monsters: stats.monsters,
+    });
+    if (this.history.length > 100) this.history.shift();
+  }
+
   // ---------- Clouds & weather ----------
   public createCloud(x: number, y: number, radius?: number, kind?: CloudKind, rand: () => number = Math.random): Cloud {
     const sizeBoost = Math.sqrt(this.width / 192);
     const r = radius ?? (4 + rand() * 6) * sizeBoost;
     const roll = rand();
-    const k: CloudKind = kind ?? (roll < 0.55 ? 'fair' : roll < 0.88 ? 'rain' : 'storm');
+    const k: CloudKind =
+      kind ??
+      (this.worldAge === 'tears'
+        ? roll < 0.75
+          ? 'rain'
+          : 'storm'
+        : this.worldAge === 'sun'
+        ? 'fair'
+        : roll < 0.55
+        ? 'fair'
+        : roll < 0.88
+        ? 'rain'
+        : 'storm');
     const puffCount = Math.min(16, 6 + Math.floor(r * 0.7));
     const puffs = [];
     for (let p = 0; p < puffCount; p++) {
@@ -521,7 +610,45 @@ export class PlanetWorld {
     this.damageArea(x, y, radius, dmg, true);
   }
 
-  // ---------- Actors ----------
+  // ---------- Actors & Traits ----------
+  public toggleActorTrait(actorId: number, trait: TraitId) {
+    const a = this.actors.find((x) => x.id === actorId);
+    if (!a) return;
+    if (a.traits.includes(trait)) {
+      a.traits = a.traits.filter((t) => t !== trait);
+      if (trait === 'giant') a.maxHp = Math.max(40, Math.round(a.maxHp / 1.55));
+      if (trait === 'blessed') a.maxHp = Math.max(40, Math.round(a.maxHp / 1.3));
+      a.hp = Math.min(a.hp, a.maxHp);
+    } else {
+      a.traits.push(trait);
+      if (trait === 'giant') {
+        a.maxHp = Math.round(a.maxHp * 1.55);
+        a.hp = a.maxHp;
+      } else if (trait === 'blessed') {
+        a.maxHp = Math.round(a.maxHp * 1.3);
+        a.hp = a.maxHp;
+      } else if (trait === 'long_lived') {
+        a.maxAge = Math.round(a.maxAge * 1.7);
+      }
+      this.emitBurst(a.x, a.y, '#ffd666', 6);
+    }
+  }
+
+  private grantXp(a: Actor, amount: number) {
+    if (a.level >= 12) return;
+    a.xp += amount;
+    const needed = a.level * 25;
+    if (a.xp >= needed) {
+      a.xp -= needed;
+      a.level++;
+      a.maxHp = Math.round(a.maxHp * 1.12);
+      a.hp = a.maxHp;
+      if (a.kills >= 3 && !a.traits.includes('veteran')) {
+        a.traits.push('veteran');
+      }
+    }
+  }
+
   public spawnActor(
     species: Species,
     x: number,
@@ -533,29 +660,38 @@ export class PlanetWorld {
     if (!this.inBounds(tx, ty)) return null;
     if (species === 'fish') {
       if (!this.isWater(tx, ty)) return null;
-    } else if (species !== 'dragon' && !this.isWalkableLand(tx, ty)) {
+    } else if (species !== 'dragon' && species !== 'ufo' && !this.isWalkableLand(tx, ty)) {
       return null;
     }
 
+    const isCiv = isCivilizedSpecies(species);
     const traits: TraitId[] = options?.traits
       ? [...options.traits]
-      : species === 'human'
-      ? this.rollRandomTraits(options?.champion ? 3 : 1)
+      : isCiv
+      ? [...RACE_META[species].innateTraits, ...this.rollRandomTraits(options?.champion ? 3 : 1)]
       : [];
 
+    // Deduplicate traits
+    const uniqTraits = Array.from(new Set(traits));
     if (options?.champion) {
-      if (!traits.includes('blessed')) traits.push('blessed');
-      if (!traits.includes('giant')) traits.push('giant');
+      if (!uniqTraits.includes('blessed')) uniqTraits.push('blessed');
+      if (!uniqTraits.includes('giant')) uniqTraits.push('giant');
+      if (!uniqTraits.includes('immortal')) uniqTraits.push('immortal');
     }
 
     const base = SPECIES_BASE[species];
     let hp = base.hp;
-    let maxAge = species === 'human' ? 72 + Math.floor(Math.random() * 18) : base.maxAge;
-    if (traits.includes('giant')) hp = Math.round(hp * 1.65);
-    if (traits.includes('blessed')) hp = Math.round(hp * 1.35);
-    if (traits.includes('long_lived')) maxAge = Math.round(maxAge * 1.85);
+    let maxAge = isCiv ? base.maxAge + Math.floor(Math.random() * 18) : base.maxAge;
+    if (uniqTraits.includes('giant')) hp = Math.round(hp * 1.65);
+    if (uniqTraits.includes('blessed')) hp = Math.round(hp * 1.35);
+    if (uniqTraits.includes('long_lived')) maxAge = Math.round(maxAge * 1.65);
 
-    const name = species === 'human' ? HUMAN_NAMES[Math.floor(Math.random() * HUMAN_NAMES.length)] : base.name;
+    const name = isCiv
+      ? RACE_NAMES[species][Math.floor(Math.random() * RACE_NAMES[species].length)]
+      : base.name;
+
+    const skinPool = isCiv ? SKIN_BY_RACE[species] : SKIN_BY_RACE.human;
+    const hairPool = isCiv ? HAIR_BY_RACE[species] : HAIR_BY_RACE.human;
 
     const actor: Actor = {
       id: this.nextActorId++,
@@ -567,8 +703,10 @@ export class PlanetWorld {
       vy: 0,
       targetX: x,
       targetY: y,
-      age: species === 'human' && !options?.generation ? 18 + Math.floor(Math.random() * 8) : options?.generation ? 0 : Math.floor(Math.random() * 6),
+      age: isCiv && !options?.generation ? 18 + Math.floor(Math.random() * 8) : options?.generation ? 0 : Math.floor(Math.random() * 6),
       maxAge,
+      level: options?.champion ? 5 : 1,
+      xp: 0,
       hp,
       maxHp: hp,
       hunger: 88,
@@ -577,13 +715,13 @@ export class PlanetWorld {
       generation: options?.generation ?? 1,
       children: 0,
       kills: 0,
-      traits,
+      traits: uniqTraits,
       kingdomId: options?.kingdomId ?? 0,
       role: options?.champion ? 'warrior' : 'settler',
       task: 'wandering',
-      weaponTier: options?.champion ? 4 : 0,
-      skinTone: SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)],
-      hairColor: HAIR_COLORS[Math.floor(Math.random() * HAIR_COLORS.length)],
+      weaponTier: options?.champion ? 4 : species === 'skeleton' ? 1 : species === 'demon' ? 3 : 0,
+      skinTone: skinPool[Math.floor(Math.random() * skinPool.length)],
+      hairColor: hairPool[Math.floor(Math.random() * hairPool.length)],
       isFavorite: Boolean(options?.champion),
       onBoat: false,
       inspiredTimer: options?.champion ? 600 : 0,
@@ -609,9 +747,14 @@ export class PlanetWorld {
 
   private inheritTraits(parentA: Actor, parentB: Actor): { traits: TraitId[]; mutated: TraitId | null } {
     const childTraits: TraitId[] = [];
+    if (isCivilizedSpecies(parentA.species)) {
+      for (const innate of RACE_META[parentA.species].innateTraits) {
+        childTraits.push(innate);
+      }
+    }
     const pool = new Set<TraitId>([...parentA.traits, ...parentB.traits]);
     pool.forEach((tr) => {
-      if (HERITABLE_TRAITS.includes(tr) && Math.random() < 0.68 && childTraits.length < 4) {
+      if (HERITABLE_TRAITS.includes(tr) && !childTraits.includes(tr) && Math.random() < 0.68 && childTraits.length < 5) {
         if (tr === 'pacifist' && childTraits.includes('berserker')) return;
         if (tr === 'berserker' && childTraits.includes('pacifist')) return;
         childTraits.push(tr);
@@ -619,7 +762,8 @@ export class PlanetWorld {
     });
 
     let mutated: TraitId | null = null;
-    if (Math.random() < 0.16 && childTraits.length < 4) {
+    const mutRate = this.worldAge === 'wonders' ? 0.34 : 0.16;
+    if (Math.random() < mutRate && childTraits.length < 5) {
       const m = HERITABLE_TRAITS[Math.floor(Math.random() * HERITABLE_TRAITS.length)];
       if (
         !childTraits.includes(m) &&
@@ -633,6 +777,7 @@ export class PlanetWorld {
     return { traits: childTraits, mutated };
   }
 
+  // ---------- Diplomacy & Rebellions ----------
   public declareWar(idA: number, idB: number): boolean {
     if (idA === idB) return false;
     const a = this.kingdoms.get(idA);
@@ -640,9 +785,8 @@ export class PlanetWorld {
     if (!a || !b || a.relations[idB] === 'war') return false;
     a.relations[idB] = 'war';
     b.relations[idA] = 'war';
-    // Mobilize some adult citizens into warriors immediately
     for (const actor of this.actors) {
-      if (actor.species !== 'human' || actor.age < 15 || actor.role === 'king') continue;
+      if (!isCivilizedSpecies(actor.species) || actor.age < 15 || actor.role === 'king') continue;
       if ((actor.kingdomId === idA || actor.kingdomId === idB) && Math.random() < 0.42) {
         actor.role = 'warrior';
         if (actor.weaponTier === 0) actor.weaponTier = 1;
@@ -678,6 +822,86 @@ export class PlanetWorld {
     return true;
   }
 
+  public triggerRebellion(kingdomId: number): boolean {
+    const parent = this.kingdoms.get(kingdomId);
+    if (!parent || parent.population < 8 || this.kingdoms.size >= this.maxKingdoms) return false;
+    const citizens = this.actors.filter(
+      (a) => isCivilizedSpecies(a.species) && a.kingdomId === kingdomId && a.role !== 'king'
+    );
+    if (citizens.length < 4) return false;
+
+    // Pick a rebel leader farthest from capital
+    citizens.sort(
+      (a, b) =>
+        Math.hypot(b.x - parent.capitalX, b.y - parent.capitalY) -
+        Math.hypot(a.x - parent.capitalX, a.y - parent.capitalY)
+    );
+    const leader = citizens[0];
+    const tx = Math.floor(leader.x);
+    const ty = Math.floor(leader.y);
+    if (!this.isWalkableLand(tx, ty)) return false;
+
+    const newId = this.nextKingdomId++;
+    const palette = KINGDOM_PALETTE[(newId - 1) % KINGDOM_PALETTE.length];
+    const usedNames = new Set(Array.from(this.kingdoms.values()).map((k) => k.name));
+    const available = KINGDOM_NAMES.filter((n) => !usedNames.has(n));
+    const name = available.length > 0 ? available[Math.floor(Math.random() * available.length)] : `Rebeldes ${newId}`;
+
+    const rebel: Kingdom = {
+      id: newId,
+      race: parent.race,
+      name,
+      motto: '¡Libertad o muerte!',
+      color: palette.hex,
+      rgb: palette.rgb,
+      capitalX: tx + 0.5,
+      capitalY: ty + 0.5,
+      kingId: leader.id,
+      foundedYear: this.year,
+      population: 0,
+      soldiers: 0,
+      territoryTiles: 0,
+      warsWon: 0,
+      food: Math.floor(parent.food * 0.4),
+      wood: Math.floor(parent.wood * 0.4),
+      stone: Math.floor(parent.stone * 0.4),
+      iron: Math.floor(parent.iron * 0.4),
+      gold: Math.floor(parent.gold * 0.3),
+      astral: 0,
+      science: parent.science * 0.85,
+      techs: [...parent.techs],
+      relations: {},
+    };
+
+    this.kingdoms.forEach((other) => {
+      rebel.relations[other.id] = 'peace';
+      other.relations[newId] = 'peace';
+    });
+    this.kingdoms.set(newId, rebel);
+
+    leader.kingdomId = newId;
+    leader.role = 'king';
+
+    // Convert closest ~40% of citizens to the rebellion
+    const convertCount = Math.max(3, Math.floor(citizens.length * 0.4));
+    for (let k = 1; k < convertCount; k++) {
+      citizens[k].kingdomId = newId;
+      if (Math.random() < 0.5) citizens[k].role = 'warrior';
+    }
+    // Transfer nearby buildings
+    for (const b of this.buildings) {
+      if (b.kingdomId === kingdomId && Math.hypot(b.tx - tx, b.ty - ty) < 12) {
+        b.kingdomId = newId;
+      }
+    }
+
+    this.claimTerritory(tx, ty, newId, 9);
+    this.declareWar(newId, kingdomId);
+    this.addChronicle('war', `¡Estalló una rebelión en ${parent.name}! Nació la nación rebelde de ${name}.`, leader.x, leader.y);
+    this.emitBurst(leader.x, leader.y, '#ef644c', 22);
+    return true;
+  }
+
   private findAdjacentWater(tx: number, ty: number, towardX?: number, towardY?: number): { x: number; y: number } | null {
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
@@ -700,16 +924,61 @@ export class PlanetWorld {
     return best;
   }
 
+  // ---------- Divine Magnet ----------
+  public grabActorsAt(wx: number, wy: number, radius: number) {
+    const r = Math.max(4, radius * 2.2);
+    for (const a of this.queryNearbyActors(wx, wy, r)) {
+      if (this.grabbedActorIds.size < 45) {
+        this.grabbedActorIds.add(a.id);
+      }
+    }
+  }
+
+  public moveGrabbedActors(wx: number, wy: number) {
+    if (this.grabbedActorIds.size === 0) return;
+    let idx = 0;
+    for (const a of this.actors) {
+      if (!this.grabbedActorIds.has(a.id)) continue;
+      const ang = idx * 2.39996;
+      const dist = Math.sqrt(idx) * 0.45;
+      a.x = Math.max(1, Math.min(this.width - 2, wx + Math.cos(ang) * dist));
+      a.y = Math.max(1, Math.min(this.height - 2, wy + Math.sin(ang) * dist));
+      a.onBoat = false;
+      idx++;
+    }
+  }
+
+  public releaseGrabbedActors() {
+    this.grabbedActorIds.clear();
+  }
+
   // ---------- God powers ----------
   public applyGodTool(tool: GodToolId, worldX: number, worldY: number, brushRadius: number) {
     const cx = Math.floor(worldX);
     const cy = Math.floor(worldY);
     if (!this.inBounds(cx, cy)) return;
 
-    if (tool === 'spark_war') {
+    if (tool === 'infinity_coin') {
+      const victims = this.actors.filter((a) => !a.isFavorite && a.species !== 'fish');
+      const half = Math.ceil(victims.length / 2);
+      for (let i = victims.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = victims[i];
+        victims[i] = victims[j];
+        victims[j] = tmp;
+      }
+      for (let i = 0; i < half; i++) {
+        victims[i].hp = 0;
+        if (i < 40) this.emitBurst(victims[i].x, victims[i].y, '#ffd666', 4);
+      }
+      sound.playExplosion(true);
+      this.addChronicle('disaster', `La Moneda del Infinito desintegró a la mitad de la vida (${half} seres).`, worldX, worldY);
+      return;
+    }
+
+    if (tool === 'spark_war' || tool === 'rebellion_spark') {
       let targetId = this.territory[this.idx(cx, cy)];
       if (targetId === 0 || !this.kingdoms.has(targetId)) {
-        // Find nearest kingdom to click
         let bestD = 9999;
         this.kingdoms.forEach((k) => {
           const d = Math.hypot(k.capitalX - worldX, k.capitalY - worldY);
@@ -718,6 +987,10 @@ export class PlanetWorld {
             targetId = k.id;
           }
         });
+      }
+      if (tool === 'rebellion_spark') {
+        if (targetId > 0) this.triggerRebellion(targetId);
+        return;
       }
       const nation = this.kingdoms.get(targetId);
       if (nation && this.kingdoms.size >= 2) {
@@ -759,26 +1032,78 @@ export class PlanetWorld {
     if (tool === 'spawn_champion') {
       const champ = this.spawnActor('human', worldX, worldY, { champion: true });
       if (champ) {
-        this.addChronicle('miracle', `El campeón ${champ.name} descendió de los cielos.`, worldX, worldY);
+        this.addChronicle('miracle', `El campeón inmortal ${champ.name} descendió de los cielos.`, worldX, worldY);
         sound.playBlessing();
         this.emitBurst(worldX, worldY, '#ffd666', 18);
       }
       return;
     }
 
-    if (tool === 'spawn_dragon') {
-      if (this.spawnActor('dragon', worldX, worldY)) {
-        this.addChronicle('disaster', '¡Un dragón ancestral despertó sobre el mundo!', worldX, worldY);
+    if (tool === 'spawn_dragon' || tool === 'spawn_ufo') {
+      const sp: Species = tool === 'spawn_ufo' ? 'ufo' : 'dragon';
+      if (this.spawnActor(sp, worldX, worldY)) {
+        this.addChronicle(
+          'disaster',
+          sp === 'ufo' ? '¡Un OVNI misterioso descendió sobre el planeta!' : '¡Un dragón ancestral despertó sobre el mundo!',
+          worldX,
+          worldY
+        );
         sound.playExplosion(true);
-        this.emitBurst(worldX, worldY, '#ff6b3d', 28);
+        this.emitBurst(worldX, worldY, sp === 'ufo' ? '#66f7ff' : '#ff6b3d', 26);
       }
       return;
     }
 
-    if (tool === 'rain_cloud' || tool === 'storm_cloud') {
-      const kind: CloudKind = tool === 'storm_cloud' ? 'storm' : 'rain';
+    if (tool === 'tornado') {
+      this.tornadoes.push({
+        id: Math.random(),
+        x: worldX,
+        y: worldY,
+        vx: (Math.random() - 0.5) * 0.16,
+        vy: (Math.random() - 0.5) * 0.16,
+        radius: 3.5 + brushRadius * 0.7,
+        life: 650,
+      });
+      this.addChronicle('disaster', '¡Un tornado devastador se formó sobre la superficie!', worldX, worldY);
+      sound.playExplosion(false);
+      return;
+    }
+
+    if (tool === 'earthquake') {
+      sound.playExplosion(true);
+      let ex = cx;
+      let ey = cy;
+      let ang = Math.random() * Math.PI * 2;
+      const len = 18 + brushRadius * 4;
+      for (let step = 0; step < len; step++) {
+        ang += (Math.random() - 0.5) * 0.65;
+        ex = Math.round(ex + Math.cos(ang) * 1.4);
+        ey = Math.round(ey + Math.sin(ang) * 1.4);
+        if (!this.inBounds(ex, ey)) break;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const tx = ex + dx;
+            const ty = ey + dy;
+            if (!this.inBounds(tx, ty)) continue;
+            const i = this.idx(tx, ty);
+            const delta = Math.abs(dx) + Math.abs(dy) <= 1 ? 0.24 : -0.14;
+            this.elevation[i] = Math.max(0.08, Math.min(0.95, this.elevation[i] + delta));
+            this.applyBiome(i);
+            this.resources[i] = ResourceType.None;
+          }
+        }
+        this.markArea(ex, ey, 2);
+        this.damageArea(ex, ey, 3, 45, false);
+      }
+      this.addChronicle('disaster', 'Un gran terremoto abrió una falla tectónica en la corteza.', worldX, worldY);
+      return;
+    }
+
+    if (tool === 'rain_cloud' || tool === 'storm_cloud' || tool === 'acid_rain') {
+      const kind: CloudKind = tool === 'storm_cloud' ? 'storm' : tool === 'acid_rain' ? 'acid' : 'rain';
       this.clouds.push(this.createCloud(worldX, worldY, Math.max(4, brushRadius * 1.8 + 2), kind));
       if (kind === 'storm') this.addChronicle('disaster', 'Una tormenta eléctrica se formó en los cielos.', worldX, worldY);
+      if (kind === 'acid') this.addChronicle('disaster', 'Una nube tóxica de lluvia ácida oscureció el cielo.', worldX, worldY);
       sound.playBrush();
       return;
     }
@@ -789,11 +1114,24 @@ export class PlanetWorld {
       return;
     }
 
-    if (tool === 'meteor') {
+    if (tool === 'tnt' || tool === 'meteor' || tool === 'nuke' || tool === 'antimatter') {
       sound.playExplosion(true);
-      const r = Math.max(4, brushRadius + 3);
-      this.emitBurst(worldX, worldY, '#ff7b3b', 42);
-      this.particles.push({ x: worldX, y: worldY, vx: 0, vy: 0, color: '#ffb04f', size: r * 1.3, life: 22, maxLife: 22, kind: 'ring' });
+      const isNuke = tool === 'nuke';
+      const isAnti = tool === 'antimatter';
+      const r = isNuke ? Math.max(10, brushRadius * 2 + 8) : isAnti ? Math.max(7, brushRadius * 2 + 4) : tool === 'meteor' ? Math.max(5, brushRadius + 3) : Math.max(3, brushRadius + 1);
+      this.emitBurst(worldX, worldY, isAnti ? '#b388ff' : isNuke ? '#ffeb7a' : '#ff7b3b', isNuke ? 65 : 36);
+      this.particles.push({
+        x: worldX,
+        y: worldY,
+        vx: 0,
+        vy: 0,
+        color: isAnti ? '#9e7bff' : isNuke ? '#ffea80' : '#ffb04f',
+        size: r * 1.4,
+        life: isNuke ? 38 : 22,
+        maxLife: isNuke ? 38 : 22,
+        kind: isNuke ? 'nuke' : 'ring',
+      });
+
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const dist = Math.sqrt(dx * dx + dy * dy);
@@ -803,38 +1141,54 @@ export class PlanetWorld {
           if (!this.inBounds(tx, ty)) continue;
           const i = this.idx(tx, ty);
           this.territory[i] = 0;
-          if (dist < r * 0.48) {
+          this.resources[i] = ResourceType.None;
+          if (isAnti) {
+            this.terrain[i] = Terrain.DeepWater;
+            this.elevation[i] = 0.1;
+            this.fireTimer[i] = 0;
+            this.activeHazards.delete(i);
+          } else if (dist < r * (isNuke ? 0.35 : 0.45) && tool !== 'tnt') {
             this.terrain[i] = Terrain.Lava;
             this.lavaHeat[i] = 180;
-            this.resources[i] = ResourceType.None;
             this.activeHazards.add(i);
           } else {
             this.terrain[i] = Terrain.Ash;
-            this.fireTimer[i] = 45;
+            this.fireTimer[i] = isNuke ? 75 : 45;
             this.activeHazards.add(i);
-            if (Math.random() < 0.24) {
+            if (tool === 'meteor' && Math.random() < 0.24) {
               this.resources[i] = ResourceType.AstralOre;
               this.resourceAmount[i] = 6;
-            } else {
-              this.resources[i] = ResourceType.None;
             }
           }
         }
       }
       this.markArea(cx, cy, r);
-      this.damageArea(worldX, worldY, r * 1.35, 220, true);
+      this.damageArea(worldX, worldY, r * 1.45, isNuke ? 480 : isAnti ? 999 : 220, !isAnti);
       this.buildings = this.buildings.filter((b) => Math.hypot(b.tx - worldX, b.ty - worldY) > r);
-      this.addChronicle('disaster', 'Un meteorito impactó dejando un cráter de mineral astral.', worldX, worldY);
+      if (isNuke) {
+        this.clouds.push(this.createCloud(worldX, worldY, r * 0.7, 'acid'));
+        this.addChronicle('disaster', '¡Una Bomba Nuclear arrasó la región dejando lluvia radiactiva!', worldX, worldY);
+      } else if (isAnti) {
+        this.addChronicle('disaster', 'Una bomba de Antimateria borró la tierra hasta el océano profundo.', worldX, worldY);
+      } else if (tool === 'meteor') {
+        this.addChronicle('disaster', 'Un meteorito impactó dejando un cráter de mineral astral.', worldX, worldY);
+      }
       return;
     }
 
     const spawnMap: Partial<Record<GodToolId, Species>> = {
       spawn_human: 'human',
+      spawn_elf: 'elf',
+      spawn_orc: 'orc',
+      spawn_dwarf: 'dwarf',
       spawn_sheep: 'sheep',
       spawn_deer: 'deer',
       spawn_wolf: 'wolf',
       spawn_bear: 'bear',
       spawn_fish: 'fish',
+      spawn_mage: 'mage',
+      spawn_skeleton: 'skeleton',
+      spawn_demon: 'demon',
       plague_zombie: 'zombie',
     };
     const sp = spawnMap[tool];
@@ -848,38 +1202,63 @@ export class PlanetWorld {
       }
       if (spawned > 0) {
         sound.playSpawn();
-        this.emitBurst(worldX, worldY, sp === 'zombie' ? '#88c440' : '#ffd666', 6);
+        this.emitBurst(worldX, worldY, sp === 'zombie' ? '#88c440' : sp === 'demon' ? '#ff5a2f' : '#ffd666', 6);
       }
       return;
     }
 
-    if (tool === 'divine_light' || tool === 'inspiration') {
-      const r = Math.max(4, brushRadius * 2);
-      for (const a of this.actors) {
-        if (Math.hypot(a.x - worldX, a.y - worldY) > r) continue;
+    if (
+      tool === 'divine_light' ||
+      tool === 'inspiration' ||
+      tool === 'shield_rain' ||
+      tool === 'madness_rain' ||
+      tool === 'curse_rain'
+    ) {
+      const r = Math.max(4, brushRadius * 2.2);
+      for (const a of this.queryNearbyActors(worldX, worldY, r)) {
         if (tool === 'divine_light') {
           a.hp = a.maxHp;
           a.hunger = 100;
-          a.traits = a.traits.filter((t) => t !== 'infected');
-          if (a.species === 'human' && !a.traits.includes('blessed')) {
+          a.traits = a.traits.filter((t) => t !== 'infected' && t !== 'madness' && t !== 'cursed');
+          if (isCivilizedSpecies(a.species) && !a.traits.includes('blessed')) {
             a.traits.push('blessed');
             a.maxHp = Math.round(a.maxHp * 1.25);
             a.hp = a.maxHp;
-          } else if (a.species === 'zombie') {
+          } else if (a.species === 'zombie' || a.species === 'skeleton') {
             a.hp = 0;
           }
-        } else {
+        } else if (tool === 'inspiration') {
           a.inspiredTimer = 700;
           const k = a.kingdomId > 0 ? this.kingdoms.get(a.kingdomId) : undefined;
-          if (k) k.science += 8;
+          if (k) k.science += 10;
+        } else if (tool === 'shield_rain') {
+          if (!a.traits.includes('shielded')) a.traits.push('shielded');
+        } else if (tool === 'madness_rain') {
+          if (!a.traits.includes('madness')) a.traits.push('madness');
+        } else if (tool === 'curse_rain') {
+          if (!a.traits.includes('blessed') && !a.traits.includes('cursed')) a.traits.push('cursed');
         }
       }
       sound.playBlessing();
-      this.emitBurst(worldX, worldY, tool === 'divine_light' ? '#ffe07d' : '#6ce0a3', 16);
+      const col =
+        tool === 'madness_rain' ? '#ff5277' : tool === 'curse_rain' ? '#9c7cc4' : tool === 'shield_rain' ? '#78d5ff' : '#ffe07d';
+      this.emitBurst(worldX, worldY, col, 18);
       return;
     }
 
-    // Tile-based brushes
+    // Tile-based terrain & biome brushes
+    const biomeBrushMap: Partial<Record<GodToolId, number>> = {
+      biome_enchanted: Terrain.Enchanted,
+      biome_corrupted: Terrain.Corrupted,
+      biome_infernal: Terrain.Infernal,
+      biome_mushroom: Terrain.Mushroom,
+      biome_jungle: Terrain.Jungle,
+      biome_swamp: Terrain.Swamp,
+      biome_snow: Terrain.Snow,
+      biome_desert: Terrain.Desert,
+    };
+    const biomeTarget = biomeBrushMap[tool];
+
     const r = brushRadius;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -888,6 +1267,17 @@ export class PlanetWorld {
         const ty = cy + dy;
         if (!this.inBounds(tx, ty)) continue;
         const i = this.idx(tx, ty);
+
+        if (biomeTarget !== undefined) {
+          if (this.isLand(this.terrain[i])) {
+            this.terrain[i] = biomeTarget;
+            if (Math.random() < 0.32 && this.resources[i] === ResourceType.None) {
+              this.resources[i] = ResourceType.Tree;
+              this.resourceAmount[i] = 4;
+            }
+          }
+          continue;
+        }
 
         switch (tool) {
           case 'terrain_raise': {
@@ -921,7 +1311,7 @@ export class PlanetWorld {
           case 'plant_forest': {
             if (this.isLand(this.terrain[i])) {
               const t = this.terrain[i];
-              if (t !== Terrain.Tundra && t !== Terrain.Snow && t !== Terrain.Sand && t !== Terrain.Desert) {
+              if (t === Terrain.Grass || t === Terrain.Ash || t === Terrain.Savanna) {
                 this.terrain[i] = Terrain.ForestFloor;
               }
               this.moisture[i] = Math.max(this.moisture[i], 0.62);
@@ -963,9 +1353,10 @@ export class PlanetWorld {
   }
 
   private damageArea(wx: number, wy: number, radius: number, dmg: number, setFire: boolean) {
-    for (const a of this.actors) {
+    for (const a of this.queryNearbyActors(wx, wy, radius)) {
       const d = Math.hypot(a.x - wx, a.y - wy);
-      if (d <= radius) a.hp -= dmg * (1 - (d / radius) * 0.5);
+      const mult = a.traits.includes('shielded') ? 0.45 : 1;
+      a.hp -= dmg * mult * (1 - (d / radius) * 0.5);
     }
     if (setFire) {
       const r = Math.ceil(radius * 0.7);
@@ -986,7 +1377,7 @@ export class PlanetWorld {
   }
 
   public emitBurst(x: number, y: number, color: string, count: number) {
-    if (this.particles.length > 600) return;
+    if (this.particles.length > 520) return;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 0.05 + Math.random() * 0.22;
@@ -1007,16 +1398,30 @@ export class PlanetWorld {
   // ---------- Simulation step ----------
   public step() {
     this.tickCount++;
-    this.dayProgress = (this.dayProgress + 0.00085) % 1;
+    if (this.laws.dayNightCycle) {
+      this.dayProgress = (this.dayProgress + 0.00085) % 1;
+    } else {
+      this.dayProgress = 0.35;
+    }
+
     if (this.tickCount % 240 === 0) {
       this.year++;
       this.yearlyKingdomTick();
+      if (this.year % 2 === 0) this.recordHistory();
+
+      // Auto-rotate World Ages every 35 years
+      if (this.laws.autoAges && this.year % 35 === 0) {
+        const curIdx = WORLD_AGE_ORDER.indexOf(this.worldAge);
+        const nextAge = WORLD_AGE_ORDER[(curIdx + 1) % WORLD_AGE_ORDER.length];
+        this.setWorldAge(nextAge);
+      }
     }
 
     this.countSpecies();
     this.rebuildSpatialGrid();
     this.updateEnvironmentCells();
     this.updateClouds();
+    this.updateTornadoes();
     this.updateBuildings();
     this.updateProjectiles();
     this.updateActors();
@@ -1025,7 +1430,9 @@ export class PlanetWorld {
 
   private countSpecies() {
     const c = this.speciesCount;
-    c.human = c.sheep = c.deer = c.wolf = c.bear = c.fish = c.zombie = c.dragon = 0;
+    c.human = c.elf = c.orc = c.dwarf = 0;
+    c.sheep = c.deer = c.wolf = c.bear = c.fish = 0;
+    c.zombie = c.skeleton = c.demon = c.mage = c.dragon = c.ufo = 0;
     for (let i = 0; i < this.actors.length; i++) c[this.actors[i].species]++;
   }
 
@@ -1077,7 +1484,7 @@ export class PlanetWorld {
 
         if (fire > 0) {
           this.fireTimer[i]--;
-          if (Math.random() < 0.08 && this.particles.length < 400) {
+          if (Math.random() < 0.08 && this.particles.length < 380) {
             this.particles.push({
               x: x + 0.5,
               y: y + 0.5,
@@ -1095,7 +1502,8 @@ export class PlanetWorld {
             this.resourceAmount[i] = 0;
             this.markTile(x, y);
           }
-          if (Math.random() < 0.14 && this.activeHazards.size < 4000) {
+          const spreadChance = this.worldAge === 'sun' ? 0.22 : this.worldAge === 'tears' ? 0.03 : 0.14;
+          if (this.laws.fireSpread && Math.random() < spreadChance && this.activeHazards.size < 3500) {
             const nx = x + (Math.floor(Math.random() * 3) - 1);
             const ny = y + (Math.floor(Math.random() * 3) - 1);
             if (this.inBounds(nx, ny)) {
@@ -1106,6 +1514,7 @@ export class PlanetWorld {
                 (this.resources[ni] === ResourceType.Tree ||
                   nt === Terrain.ForestFloor ||
                   nt === Terrain.Savanna ||
+                  nt === Terrain.Jungle ||
                   nt === Terrain.FarmField)
               ) {
                 this.fireTimer[ni] = 45;
@@ -1115,7 +1524,7 @@ export class PlanetWorld {
           }
           if (this.fireTimer[i] === 0) {
             const t = this.terrain[i];
-            if (t === Terrain.ForestFloor || t === Terrain.Grass || t === Terrain.Savanna || t === Terrain.FarmField) {
+            if (t === Terrain.ForestFloor || t === Terrain.Grass || t === Terrain.Savanna || t === Terrain.FarmField || t === Terrain.Jungle) {
               this.terrain[i] = Terrain.Ash;
               this.markTile(x, y);
             }
@@ -1140,7 +1549,7 @@ export class PlanetWorld {
             }
             if (this.fireTimer[i] === 0) this.activeHazards.delete(i);
             this.markTile(x, y);
-          } else if (Math.random() < 0.04 && this.activeHazards.size < 4000) {
+          } else if (this.laws.fireSpread && Math.random() < 0.04 && this.activeHazards.size < 3500) {
             const nx = x + (Math.floor(Math.random() * 3) - 1);
             const ny = y + (Math.floor(Math.random() * 3) - 1);
             if (this.isWalkableLand(nx, ny)) {
@@ -1153,53 +1562,78 @@ export class PlanetWorld {
       }
     }
 
-    // Natural ecological regrowth (bounded sample count so 900x900 stays fast)
-    const samples = Math.min(260, Math.max(45, Math.round(this.size / 600)));
+    // Age of Ice freezes shallow water; other ages thaw ice back to water!
+    const samples = Math.min(240, Math.max(45, Math.round(this.size / 650)));
     for (let s = 0; s < samples; s++) {
       const i = Math.floor(Math.random() * this.size);
       const t = this.terrain[i];
-      const empty = this.resources[i] === ResourceType.None;
       let changed = false;
-      if (t === Terrain.Ash && Math.random() < 0.12) {
-        this.terrain[i] = Terrain.Grass;
+
+      if (this.worldAge === 'ice' && t === Terrain.ShallowWater && Math.random() < 0.25) {
+        this.terrain[i] = Terrain.Ice;
         changed = true;
-      } else if (!empty) {
-        continue;
-      } else if (t === Terrain.FarmField && Math.random() < 0.35) {
-        this.resources[i] = ResourceType.Wheat;
-        this.resourceAmount[i] = 3;
+      } else if (this.worldAge !== 'ice' && t === Terrain.Ice && Math.random() < 0.35) {
+        this.terrain[i] = Terrain.ShallowWater;
         changed = true;
-      } else if (t === Terrain.ForestFloor && Math.random() < 0.08) {
-        this.resources[i] = Math.random() < 0.82 ? ResourceType.Tree : ResourceType.Berry;
-        this.resourceAmount[i] = 3;
-        changed = true;
-      } else if (t === Terrain.Grass && Math.random() < 0.02) {
-        this.resources[i] = Math.random() < 0.7 ? ResourceType.Berry : ResourceType.Tree;
-        this.resourceAmount[i] = 3;
-        changed = true;
-      } else if (t === Terrain.Tundra && Math.random() < 0.03) {
-        this.resources[i] = ResourceType.Tree;
-        this.resourceAmount[i] = 2;
-        changed = true;
-      } else if ((t === Terrain.Savanna && Math.random() < 0.008) || (t === Terrain.Desert && Math.random() < 0.004)) {
-        this.resources[i] = ResourceType.Tree;
-        this.resourceAmount[i] = 2;
-        changed = true;
+      } else if (this.worldAge === 'sun' && this.laws.naturalDisasters && t === Terrain.Savanna && Math.random() < 0.0015) {
+        this.fireTimer[i] = 45;
+        this.activeHazards.add(i);
+      } else if (this.laws.floraGrowth) {
+        const empty = this.resources[i] === ResourceType.None;
+        if (t === Terrain.Ash && Math.random() < 0.12) {
+          this.terrain[i] = Terrain.Grass;
+          changed = true;
+        } else if (empty) {
+          if (t === Terrain.FarmField && Math.random() < 0.35) {
+            this.resources[i] = ResourceType.Wheat;
+            this.resourceAmount[i] = 3;
+            changed = true;
+          } else if ((t === Terrain.ForestFloor || t === Terrain.Enchanted || t === Terrain.Jungle || t === Terrain.Mushroom) && Math.random() < 0.08) {
+            this.resources[i] = Math.random() < 0.82 ? ResourceType.Tree : ResourceType.Berry;
+            this.resourceAmount[i] = 3;
+            changed = true;
+          } else if (t === Terrain.Grass && Math.random() < 0.025) {
+            this.resources[i] = Math.random() < 0.7 ? ResourceType.Berry : ResourceType.Tree;
+            this.resourceAmount[i] = 3;
+            changed = true;
+          } else if (t === Terrain.Tundra && Math.random() < 0.03) {
+            this.resources[i] = ResourceType.Tree;
+            this.resourceAmount[i] = 2;
+            changed = true;
+          } else if ((t === Terrain.Corrupted || t === Terrain.Infernal) && Math.random() < 0.03) {
+            this.resources[i] = ResourceType.Tree;
+            this.resourceAmount[i] = 3;
+            changed = true;
+          }
+        }
       }
       if (changed) this.markTile(i % this.width, Math.floor(i / this.width));
+    }
+
+    // Age of Darkness & Corrupted/Infernal spontaneous monster spawns (if naturalDisasters enabled)
+    if (this.laws.naturalDisasters && this.tickCount % 180 === 0 && this.actors.length < 1800) {
+      const rx = Math.floor(Math.random() * this.width);
+      const ry = Math.floor(Math.random() * this.height);
+      const i = this.idx(rx, ry);
+      const t = this.terrain[i];
+      if (t === Terrain.Corrupted && this.speciesCount.skeleton < 35) {
+        this.spawnActor('skeleton', rx + 0.5, ry + 0.5);
+      } else if (t === Terrain.Infernal && this.speciesCount.demon < 18) {
+        this.spawnActor('demon', rx + 0.5, ry + 0.5);
+      } else if (this.worldAge === 'dark' && this.isLand(t) && this.territory[i] === 0 && this.speciesCount.skeleton < 35) {
+        this.spawnActor('skeleton', rx + 0.5, ry + 0.5);
+      }
     }
   }
 
   private updateClouds() {
-    // Wind slowly drifts in direction and strength
     this.wind.angle += (Math.random() - 0.5) * 0.004;
     this.wind.speed = Math.max(0.018, Math.min(0.06, this.wind.speed + (Math.random() - 0.5) * 0.0008));
     const wx = Math.cos(this.wind.angle) * this.wind.speed;
     const wy = Math.sin(this.wind.angle) * this.wind.speed * 0.6;
 
-    const target = Math.min(42, Math.max(5, Math.round(this.size / 3200)));
-    if (this.clouds.length < target && Math.random() < 0.02) {
-      // Clouds prefer to condense over the ocean (evaporation)
+    const target = Math.min(36, Math.max(5, Math.round(this.size / 3600)));
+    if (this.clouds.length < target && Math.random() < (this.worldAge === 'tears' ? 0.05 : 0.02)) {
       let px = Math.random() * this.width;
       let py = Math.random() * this.height;
       for (let tries = 0; tries < 6; tries++) {
@@ -1223,7 +1657,6 @@ export class PlanetWorld {
       }
       if (c.kind === 'fair') continue;
 
-      // Rain extinguishes fires and nourishes plants underneath
       if (this.tickCount % 4 === 0) {
         const n = Math.ceil(c.radius * (c.kind === 'storm' ? 0.8 : 0.5));
         for (let k = 0; k < n; k++) {
@@ -1231,19 +1664,31 @@ export class PlanetWorld {
           const ty = Math.floor(c.y + (Math.random() - 0.5) * c.radius * 1.1);
           if (!this.inBounds(tx, ty)) continue;
           const idx = this.idx(tx, ty);
-          if (this.fireTimer[idx] > 0) this.fireTimer[idx] = 0;
-          const t = this.terrain[idx];
-          if (t === Terrain.Ash) {
-            this.terrain[idx] = Terrain.Grass;
-            this.markTile(tx, ty);
-          } else if (
-            (t === Terrain.Grass || t === Terrain.ForestFloor) &&
-            this.resources[idx] === ResourceType.None &&
-            Math.random() < 0.05
-          ) {
-            this.resources[idx] = Math.random() < 0.65 ? ResourceType.Tree : ResourceType.Berry;
-            this.resourceAmount[idx] = 3;
-            this.markTile(tx, ty);
+          if (c.kind === 'acid') {
+            if (this.isLand(this.terrain[idx])) {
+              this.terrain[idx] = Terrain.Ash;
+              this.resources[idx] = ResourceType.None;
+              this.markTile(tx, ty);
+            }
+            for (const a of this.queryNearbyActors(tx + 0.5, ty + 0.5, 1.5)) {
+              a.hp -= 5;
+            }
+          } else {
+            if (this.fireTimer[idx] > 0) this.fireTimer[idx] = 0;
+            const t = this.terrain[idx];
+            if (t === Terrain.Ash) {
+              this.terrain[idx] = Terrain.Grass;
+              this.markTile(tx, ty);
+            } else if (
+              this.laws.floraGrowth &&
+              (t === Terrain.Grass || t === Terrain.ForestFloor || t === Terrain.Enchanted || t === Terrain.Jungle) &&
+              this.resources[idx] === ResourceType.None &&
+              Math.random() < 0.05
+            ) {
+              this.resources[idx] = Math.random() < 0.65 ? ResourceType.Tree : ResourceType.Berry;
+              this.resourceAmount[idx] = 3;
+              this.markTile(tx, ty);
+            }
           }
         }
       }
@@ -1258,6 +1703,49 @@ export class PlanetWorld {
             sound.playExplosion(false);
           }
           c.strikeTimer = 90 + Math.floor(Math.random() * 200);
+        }
+      }
+    }
+  }
+
+  private updateTornadoes() {
+    for (let i = this.tornadoes.length - 1; i >= 0; i--) {
+      const t = this.tornadoes[i];
+      t.life--;
+      t.vx += (Math.random() - 0.5) * 0.025;
+      t.vy += (Math.random() - 0.5) * 0.025;
+      const spd = Math.hypot(t.vx, t.vy);
+      if (spd > 0.22) {
+        t.vx = (t.vx / spd) * 0.22;
+        t.vy = (t.vy / spd) * 0.22;
+      }
+      t.x += t.vx;
+      t.y += t.vy;
+      if (t.life <= 0 || !this.inBounds(Math.floor(t.x), Math.floor(t.y))) {
+        this.tornadoes.splice(i, 1);
+        continue;
+      }
+      // Uproot trees and fling actors
+      const cx = Math.floor(t.x);
+      const cy = Math.floor(t.y);
+      const idx = this.idx(cx, cy);
+      if (this.resources[idx] === ResourceType.Tree || this.resources[idx] === ResourceType.Berry) {
+        this.resources[idx] = ResourceType.None;
+        this.markTile(cx, cy);
+      }
+      for (const a of this.queryNearbyActors(t.x, t.y, t.radius)) {
+        const ang = Math.atan2(a.y - t.y, a.x - t.x) + 0.9;
+        const nx = a.x + Math.cos(ang) * 0.35;
+        const ny = a.y + Math.sin(ang) * 0.35;
+        if (this.inBounds(Math.floor(nx), Math.floor(ny))) {
+          a.x = nx;
+          a.y = ny;
+        }
+        a.hp -= 0.5;
+      }
+      for (const b of this.buildings) {
+        if (Math.hypot(b.tx - t.x, b.ty - t.y) < t.radius * 0.7) {
+          b.hp -= 1.2;
         }
       }
     }
@@ -1278,13 +1766,18 @@ export class PlanetWorld {
         const nearby = this.queryNearbyActors(b.tx + 0.5, b.ty + 0.5, 11);
         for (const target of nearby) {
           const isHostileMonster =
-            target.species === 'zombie' || target.species === 'wolf' || target.species === 'bear' || target.species === 'dragon';
+            target.species === 'zombie' ||
+            target.species === 'skeleton' ||
+            target.species === 'demon' ||
+            target.species === 'dragon' ||
+            target.species === 'ufo' ||
+            (!this.laws.peacefulAnimals && (target.species === 'wolf' || target.species === 'bear'));
           const isWarEnemy =
-            target.species === 'human' &&
+            isCivilizedSpecies(target.species) &&
             target.kingdomId > 0 &&
             target.kingdomId !== b.kingdomId &&
             k?.relations[target.kingdomId] === 'war';
-          if (isHostileMonster || isWarEnemy) {
+          if (isHostileMonster || isWarEnemy || target.traits.includes('madness')) {
             this.projectiles.push({
               x: b.tx + 0.5,
               y: b.ty - 0.2,
@@ -1304,9 +1797,10 @@ export class PlanetWorld {
       if (b.type === 'mine' && this.tickCount % 90 === 0) {
         const k = this.kingdoms.get(b.kingdomId);
         if (k) {
-          k.stone += 2;
+          const dwarfBonus = k.race === 'dwarf' ? 2 : 1;
+          k.stone += 2 * dwarfBonus;
           if (k.techs.includes('mining')) {
-            k.iron += 1;
+            k.iron += 1 * dwarfBonus;
             if (Math.random() < 0.25) k.gold += 1;
           }
         }
@@ -1326,10 +1820,11 @@ export class PlanetWorld {
       const dy = p.ty - p.y;
       const dist = Math.hypot(dx, dy);
       if (dist <= p.speed + 0.25) {
-        const targets = this.queryNearbyActors(p.tx, p.ty, 1.4);
+        const targets = this.queryNearbyActors(p.tx, p.ty, 1.5);
         for (const t of targets) {
-          if (t.kingdomId !== p.kingdomId) {
-            t.hp -= p.damage;
+          if (t.kingdomId !== p.kingdomId || p.kingdomId === 0) {
+            const mult = t.traits.includes('shielded') ? 0.45 : 1;
+            t.hp -= p.damage * mult;
             break;
           }
         }
@@ -1369,8 +1864,10 @@ export class PlanetWorld {
 
     for (const a of this.actors) {
       a.age++;
-      if (a.age > a.maxAge) a.hp -= 18;
-      if (a.species === 'human' && a.kingdomId > 0) {
+      if (this.laws.oldAge && !a.traits.includes('immortal') && a.age > a.maxAge) {
+        a.hp -= 18;
+      }
+      if (isCivilizedSpecies(a.species) && a.kingdomId > 0) {
         const k = this.kingdoms.get(a.kingdomId);
         if (k) {
           k.population++;
@@ -1390,23 +1887,28 @@ export class PlanetWorld {
         }
         this.addChronicle('kingdom', `La nación de ${k.name} desapareció en las arenas del tiempo.`, k.capitalX, k.capitalY);
         this.kingdoms.delete(k.id);
+        this.kingdoms.forEach((other) => delete other.relations[k.id]);
         return;
       }
 
       const currentKing = k.kingId ? this.actors.find((a) => a.id === k.kingId && a.hp > 0) : undefined;
       if (!currentKing) {
-        const candidate = this.actors.find((a) => a.species === 'human' && a.kingdomId === k.id && a.age >= 16);
+        const candidate = this.actors.find((a) => isCivilizedSpecies(a.species) && a.kingdomId === k.id && a.age >= 16);
         if (candidate) {
           candidate.role = 'king';
           k.kingId = candidate.id;
         }
       }
 
-      // Mobilize army if at war
-      const atWar = Object.values(k.relations).some((rel) => rel === 'war');
+      // Autonomous Rebellions if kingdom gets large
+      if (this.laws.rebellions && k.population >= 36 && Math.random() < 0.025) {
+        this.triggerRebellion(k.id);
+      }
+
+      const atWar = Object.entries(k.relations).some(([oid, rel]) => rel === 'war' && this.kingdoms.has(Number(oid)));
       if (atWar && k.soldiers < Math.ceil(k.population * 0.48)) {
         for (const a of this.actors) {
-          if (a.species === 'human' && a.kingdomId === k.id && a.age >= 15 && a.role !== 'king' && a.role !== 'warrior') {
+          if (isCivilizedSpecies(a.species) && a.kingdomId === k.id && a.age >= 15 && a.role !== 'king' && a.role !== 'warrior') {
             if (Math.random() < 0.35) {
               a.role = 'warrior';
               if (a.weaponTier === 0) a.weaponTier = 1;
@@ -1416,7 +1918,9 @@ export class PlanetWorld {
         }
       }
 
-      k.science += Math.max(2, Math.floor(k.population * 0.65));
+      const ageSciBonus = this.worldAge === 'wonders' ? 1.8 : 1;
+      const raceSciBonus = k.race === 'human' ? 1.25 : k.race === 'dwarf' ? 1.15 : 1.0;
+      k.science += Math.max(2, Math.floor(k.population * 0.65 * ageSciBonus * raceSciBonus));
       const techOrder: TechId[] = ['huts', 'agriculture', 'masonry', 'mining', 'metallurgy', 'navigation'];
       for (const tid of techOrder) {
         if (!k.techs.includes(tid) && k.science >= TECH_META[tid].cost) {
@@ -1428,33 +1932,32 @@ export class PlanetWorld {
 
       this.tryExpandKingdomBuildings(k);
 
-      this.kingdoms.forEach((other) => {
-        if (other.id <= k.id) return;
-        const currentRel = k.relations[other.id] ?? 'peace';
-        const king = this.actors.find((a) => a.id === k.kingId);
-        const isAggressive = king?.traits.includes('berserker') || king?.traits.includes('pyromaniac');
-        const isPeaceful = king?.traits.includes('pacifist');
-        const dist = Math.hypot(k.capitalX - other.capitalX, k.capitalY - other.capitalY);
-        const closeNeighbors = dist < Math.max(55, this.width * 0.28);
+      if (this.laws.diplomacy) {
+        this.kingdoms.forEach((other) => {
+          if (other.id <= k.id) return;
+          const currentRel = k.relations[other.id] ?? 'peace';
+          const king = this.actors.find((a) => a.id === k.kingId);
+          const isAggressive =
+            k.race === 'orc' || other.race === 'orc' || king?.traits.includes('berserker') || king?.traits.includes('pyromaniac');
+          const isPeaceful = k.race === 'elf' || king?.traits.includes('pacifist');
+          const dist = Math.hypot(k.capitalX - other.capitalX, k.capitalY - other.capitalY);
+          const closeNeighbors = dist < Math.max(55, this.width * 0.28);
 
-        if (currentRel === 'peace') {
-          if (isPeaceful && Math.random() < 0.08) {
-            k.relations[other.id] = 'alliance';
-            other.relations[k.id] = 'alliance';
-            k.gold += 3;
-            other.gold += 3;
-            this.addChronicle('kingdom', `${k.name} y ${other.name} sellaron una Alianza Comercial.`, k.capitalX, k.capitalY);
-          } else if (
-            k.population >= 10 &&
-            other.population >= 8 &&
-            Math.random() < (isAggressive ? 0.1 : closeNeighbors ? 0.045 : 0.02)
-          ) {
-            this.declareWar(k.id, other.id);
+          if (currentRel === 'peace') {
+            if (isPeaceful && k.race === other.race && Math.random() < 0.08) {
+              this.makeAlliance(k.id, other.id);
+            } else if (
+              k.population >= 10 &&
+              other.population >= 8 &&
+              Math.random() < (isAggressive ? 0.1 : closeNeighbors ? 0.045 : 0.02)
+            ) {
+              this.declareWar(k.id, other.id);
+            }
+          } else if (currentRel === 'war' && Math.random() < 0.06) {
+            this.makePeace(k.id, other.id);
           }
-        } else if (currentRel === 'war' && Math.random() < 0.06) {
-          this.makePeace(k.id, other.id);
-        }
-      });
+        });
+      }
     });
   }
 
@@ -1525,7 +2028,6 @@ export class PlanetWorld {
       const tx = Math.floor(k.capitalX + Math.cos(ang) * dist);
       const ty = Math.floor(k.capitalY + Math.sin(ang) * dist);
       if (!this.isWalkableLand(tx, ty)) continue;
-      // Do not build inside another peaceful nation's territory
       const owner = this.territory[this.idx(tx, ty)];
       if (owner !== 0 && owner !== k.id && k.relations[owner] !== 'war') continue;
       if (this.buildings.some((b) => Math.abs(b.tx - tx) <= 1 && Math.abs(b.ty - ty) <= 1)) continue;
@@ -1583,17 +2085,22 @@ export class PlanetWorld {
   }
 
   private foundNewKingdom(founder: Actor) {
+    if (!isCivilizedSpecies(founder.species)) return;
     const tx = Math.floor(founder.x);
     const ty = Math.floor(founder.y);
     if (!this.isWalkableLand(tx, ty)) return;
-    if (this.territory[this.idx(tx, ty)] !== 0) {
-      founder.kingdomId = this.territory[this.idx(tx, ty)];
-      return;
+    const tileOwner = this.territory[this.idx(tx, ty)];
+    if (tileOwner !== 0) {
+      const ownerK = this.kingdoms.get(tileOwner);
+      if (ownerK && ownerK.race === founder.species) {
+        founder.kingdomId = tileOwner;
+        return;
+      }
     }
 
     const minDist = this.width >= 480 ? 34 : this.width >= 360 ? 28 : 22;
     for (const existing of this.kingdoms.values()) {
-      if (Math.hypot(existing.capitalX - founder.x, existing.capitalY - founder.y) < minDist) {
+      if (existing.race === founder.species && Math.hypot(existing.capitalX - founder.x, existing.capitalY - founder.y) < minDist) {
         founder.kingdomId = existing.id;
         existing.population++;
         return;
@@ -1608,6 +2115,7 @@ export class PlanetWorld {
 
     const kingdom: Kingdom = {
       id,
+      race: founder.species,
       name,
       motto: KINGDOM_MOTTOS[Math.floor(Math.random() * KINGDOM_MOTTOS.length)],
       color: palette.hex,
@@ -1622,12 +2130,12 @@ export class PlanetWorld {
       warsWon: 0,
       food: 16,
       wood: 10,
-      stone: 4,
-      iron: 0,
+      stone: founder.species === 'dwarf' ? 10 : 4,
+      iron: founder.species === 'dwarf' ? 4 : 0,
       gold: 0,
       astral: 0,
       science: 5,
-      techs: [],
+      techs: founder.species === 'dwarf' ? ['huts'] : [],
       relations: {},
     };
 
@@ -1641,7 +2149,7 @@ export class PlanetWorld {
     founder.role = 'king';
 
     for (const n of this.queryNearbyActors(founder.x, founder.y, 14)) {
-      if (n.species === 'human' && n.kingdomId === 0) {
+      if (n.species === founder.species && n.kingdomId === 0) {
         n.kingdomId = id;
         kingdom.population++;
       }
@@ -1651,7 +2159,7 @@ export class PlanetWorld {
     this.resources[this.idx(tx, ty)] = ResourceType.None;
     this.claimTerritory(tx, ty, id, 9);
     sound.playKingdomFounded();
-    this.addChronicle('kingdom', `${founder.name} fundó la nación de ${name}.`, founder.x, founder.y);
+    this.addChronicle('kingdom', `${founder.name} fundó la nación ${RACE_META[founder.species].name.toLowerCase()} de ${name}.`, founder.x, founder.y);
   }
 
   // ---------- Actor behaviour ----------
@@ -1660,8 +2168,16 @@ export class PlanetWorld {
     for (let i = this.actors.length - 1; i >= 0; i--) {
       const a = this.actors[i];
 
+      if (this.grabbedActorIds.has(a.id)) continue;
+
       if (a.hp <= 0) {
-        if (a.species === 'human' && a.traits.includes('infected')) this.spawnActor('zombie', a.x, a.y);
+        if (isCivilizedSpecies(a.species)) {
+          if (a.traits.includes('infected')) this.spawnActor('zombie', a.x, a.y);
+          else if (a.traits.includes('cursed')) this.spawnActor('skeleton', a.x, a.y);
+        } else if (a.species === 'ufo') {
+          this.damageArea(a.x, a.y, 5, 90, true);
+          this.emitBurst(a.x, a.y, '#66f7ff', 28);
+        }
         if (a.isFavorite) this.addChronicle('disaster', `El favorito ${a.name} pereció a los ${a.age} años.`, a.x, a.y);
         this.actors.splice(i, 1);
         continue;
@@ -1673,17 +2189,23 @@ export class PlanetWorld {
 
       const tx = Math.floor(a.x);
       const ty = Math.floor(a.y);
-      if (this.inBounds(tx, ty) && a.species !== 'dragon' && a.species !== 'fish') {
+      if (this.inBounds(tx, ty) && a.species !== 'dragon' && a.species !== 'ufo' && a.species !== 'fish') {
         const tileIdx = this.idx(tx, ty);
-        if (this.fireTimer[tileIdx] > 0 || this.terrain[tileIdx] === Terrain.Lava) a.hp -= 1.2;
-        if (
-          a.species === 'human' &&
-          this.terrain[tileIdx] === Terrain.Snow &&
-          !a.traits.includes('giant') &&
-          !a.traits.includes('blessed')
-        ) {
-          a.energy = Math.max(0, a.energy - 0.08);
-          if (a.energy <= 2) a.hp -= 0.15;
+        const t = this.terrain[tileIdx];
+        if (a.species !== 'demon' && (this.fireTimer[tileIdx] > 0 || t === Terrain.Lava)) {
+          a.hp -= 1.2;
+        }
+        // Biome passive traits!
+        if (isCivilizedSpecies(a.species)) {
+          if (t === Terrain.Enchanted && !a.traits.includes('blessed') && Math.random() < 0.002) {
+            a.traits.push('blessed');
+            a.maxHp = Math.round(a.maxHp * 1.2);
+          } else if (t === Terrain.Corrupted && !a.traits.includes('blessed') && !a.traits.includes('immune') && !a.traits.includes('cursed') && Math.random() < 0.002) {
+            a.traits.push('cursed');
+          } else if ((t === Terrain.Snow || t === Terrain.Ice) && !a.traits.includes('giant') && !a.traits.includes('blessed')) {
+            a.energy = Math.max(0, a.energy - 0.08);
+            if (a.energy <= 2) a.hp -= 0.15;
+          }
         }
       }
 
@@ -1692,7 +2214,7 @@ export class PlanetWorld {
         if (Math.random() < 0.015) {
           for (const other of this.queryNearbyActors(a.x, a.y, 2.2)) {
             if (
-              other.species === 'human' &&
+              isCivilizedSpecies(other.species) &&
               !other.traits.includes('immune') &&
               !other.traits.includes('blessed') &&
               !other.traits.includes('infected')
@@ -1703,32 +2225,45 @@ export class PlanetWorld {
         }
       }
 
-      if (a.traits.includes('blessed') && a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 0.08);
+      if ((a.traits.includes('blessed') || a.traits.includes('regeneration')) && a.hp < a.maxHp) {
+        a.hp = Math.min(a.maxHp, a.hp + (a.traits.includes('regeneration') ? 0.14 : 0.08));
+      }
+
+      if (isCivilizedSpecies(a.species)) {
+        this.stepCivilized(a);
+        continue;
+      }
 
       switch (a.species) {
         case 'dragon':
           this.stepDragon(a);
           break;
+        case 'ufo':
+          this.stepUfo(a);
+          break;
+        case 'mage':
+          this.stepMage(a);
+          break;
         case 'zombie':
-          this.stepZombie(a);
+        case 'skeleton':
+        case 'demon':
+          this.stepMonster(a);
           break;
         case 'wolf':
-          this.stepPredator(a, { speed: 0.095, prey: ['sheep', 'deer'], humanHunger: 55, dmg: 16, cooldown: 28, cap: Math.round(30 * af), reproCd: 520 });
+          this.stepPredator(a, { speed: 0.095, prey: ['sheep', 'deer'], humanHunger: 55, dmg: 16, cooldown: 28, cap: Math.round(28 * af), reproCd: 520 });
           break;
         case 'bear':
-          this.stepPredator(a, { speed: 0.075, prey: ['sheep', 'deer', 'fish'], humanHunger: 35, dmg: 30, cooldown: 40, cap: Math.round(14 * af), reproCd: 900 });
+          this.stepPredator(a, { speed: 0.075, prey: ['sheep', 'deer', 'fish'], humanHunger: 35, dmg: 30, cooldown: 40, cap: Math.round(12 * af), reproCd: 900 });
           break;
         case 'sheep':
-          this.stepHerbivore(a, { speed: 0.04, fleeSpeed: 0.09, cap: Math.round(60 * af), reproCd: 380, eatsBerries: false, fearsHumans: false });
+          this.stepHerbivore(a, { speed: 0.04, fleeSpeed: 0.09, cap: Math.round(52 * af), reproCd: 380, eatsBerries: false, fearsHumans: false });
           break;
         case 'deer':
-          this.stepHerbivore(a, { speed: 0.05, fleeSpeed: 0.125, cap: Math.round(50 * af), reproCd: 440, eatsBerries: true, fearsHumans: true });
+          this.stepHerbivore(a, { speed: 0.05, fleeSpeed: 0.125, cap: Math.round(45 * af), reproCd: 440, eatsBerries: true, fearsHumans: true });
           break;
         case 'fish':
-          this.stepFish(a, Math.round(90 * af));
+          this.stepFish(a, Math.round(65 * af));
           break;
-        default:
-          this.stepHuman(a);
       }
     }
   }
@@ -1749,12 +2284,77 @@ export class PlanetWorld {
     }
   }
 
-  private stepZombie(a: Actor) {
-    const near = this.queryNearbyActors(a.x, a.y, 10);
+  private stepUfo(a: Actor) {
+    if (Math.hypot(a.targetX - a.x, a.targetY - a.y) < 4 || Math.random() < 0.012) {
+      a.targetX = 14 + Math.random() * (this.width - 28);
+      a.targetY = 14 + Math.random() * (this.height - 28);
+    }
+    this.moveTowards(a, a.targetX, a.targetY, 0.16, true);
+    if (a.attackCooldown === 0) {
+      const victims = this.queryNearbyActors(a.x, a.y, 8).filter((v) => v.id !== a.id && v.species !== 'ufo' && v.species !== 'fish');
+      if (victims.length > 0) {
+        const target = victims[0];
+        this.particles.push({
+          x: a.x,
+          y: a.y,
+          tx: target.x,
+          ty: target.y,
+          vx: 0,
+          vy: 0,
+          color: '#66ff99',
+          size: 2.5,
+          life: 10,
+          maxLife: 10,
+          kind: 'laser',
+        });
+        this.damageArea(target.x, target.y, 2.5, 42, true);
+        a.attackCooldown = 50;
+      }
+    }
+  }
+
+  private stepMage(a: Actor) {
+    const near = this.queryNearbyActors(a.x, a.y, 12);
+    // Blast monsters
+    const monster = near.find(
+      (o) => o.species === 'zombie' || o.species === 'skeleton' || o.species === 'demon' || o.species === 'dragon' || o.species === 'ufo'
+    );
+    if (monster) {
+      a.task = 'fighting';
+      if (a.attackCooldown === 0) {
+        this.projectiles.push({
+          x: a.x,
+          y: a.y,
+          tx: monster.x,
+          ty: monster.y,
+          speed: 0.5,
+          damage: 34,
+          kingdomId: 0,
+          color: '#7ce8ff',
+        });
+        a.attackCooldown = 28;
+      }
+      return;
+    }
+    // Heal nearby wounded civilized folk
+    if (a.attackCooldown === 0) {
+      const wounded = near.find((o) => isCivilizedSpecies(o.species) && o.hp < o.maxHp * 0.85);
+      if (wounded) {
+        wounded.hp = Math.min(wounded.maxHp, wounded.hp + 35);
+        this.emitBurst(wounded.x, wounded.y, '#ffe07d', 5);
+        a.attackCooldown = 36;
+      }
+    }
+    this.wanderLand(a, 0.065);
+  }
+
+  private stepMonster(a: Actor) {
+    const near = this.queryNearbyActors(a.x, a.y, 11);
     let target: Actor | null = null;
     let bestD = 999;
     for (const o of near) {
-      if (o.species === 'human' || o.species === 'sheep' || o.species === 'deer') {
+      if (o.id === a.id || o.species === a.species) continue;
+      if (isCivilizedSpecies(o.species) || o.species === 'sheep' || o.species === 'deer' || o.species === 'mage') {
         const d = Math.hypot(o.x - a.x, o.y - a.y);
         if (d < bestD) {
           bestD = d;
@@ -1762,13 +2362,26 @@ export class PlanetWorld {
         }
       }
     }
+    if (a.species === 'demon' && Math.random() < 0.04) {
+      const tx = Math.floor(a.x);
+      const ty = Math.floor(a.y);
+      if (this.inBounds(tx, ty) && this.isWalkableLand(tx, ty)) {
+        const fi = this.idx(tx, ty);
+        this.fireTimer[fi] = 28;
+        this.activeHazards.add(fi);
+      }
+    }
     if (target) {
       a.task = 'fighting';
-      this.moveTowards(a, target.x, target.y, 0.065, false);
-      if (bestD < 1.1 && a.attackCooldown === 0) {
-        target.hp -= 14;
+      const spd = a.species === 'demon' ? 0.085 : 0.068;
+      this.moveTowards(a, target.x, target.y, spd, false);
+      if (bestD < 1.2 && a.attackCooldown === 0) {
+        const baseDmg = a.species === 'demon' ? 28 : a.species === 'skeleton' ? 16 : 14;
+        const mult = target.traits.includes('shielded') ? 0.45 : 1;
+        target.hp -= baseDmg * mult;
         if (
-          target.species === 'human' &&
+          a.species === 'zombie' &&
+          isCivilizedSpecies(target.species) &&
           !target.traits.includes('immune') &&
           !target.traits.includes('blessed') &&
           !target.traits.includes('infected') &&
@@ -1776,45 +2389,53 @@ export class PlanetWorld {
         ) {
           target.traits.push('infected');
         }
-        if (target.hp <= 0) a.kills++;
-        a.attackCooldown = 30;
+        if (target.hp <= 0) {
+          a.kills++;
+          this.grantXp(a, 12);
+        }
+        a.attackCooldown = 28;
       }
     } else {
-      this.wanderLand(a, 0.04);
+      this.wanderLand(a, 0.045);
     }
   }
 
   private stepPredator(a: Actor, cfg: PredatorCfg) {
-    a.hunger = Math.max(0, a.hunger - 0.03);
-    if (a.hunger <= 0) a.hp -= 0.1;
+    if (this.laws.hunger) {
+      a.hunger = Math.max(0, a.hunger - 0.03);
+      if (a.hunger <= 0) a.hp -= 0.1;
+    }
 
     const near = this.queryNearbyActors(a.x, a.y, 9);
-    let prey: Actor | null = null;
-    let bestD = 999;
-    for (const o of near) {
-      if (o.id === a.id) continue;
-      if (cfg.prey.includes(o.species) || (o.species === 'human' && a.hunger < cfg.humanHunger)) {
-        const d = Math.hypot(o.x - a.x, o.y - a.y);
-        if (d < bestD) {
-          bestD = d;
-          prey = o;
+    if (!this.laws.peacefulAnimals) {
+      let prey: Actor | null = null;
+      let bestD = 999;
+      for (const o of near) {
+        if (o.id === a.id) continue;
+        if (cfg.prey.includes(o.species) || (isCivilizedSpecies(o.species) && a.hunger < cfg.humanHunger)) {
+          const d = Math.hypot(o.x - a.x, o.y - a.y);
+          if (d < bestD) {
+            bestD = d;
+            prey = o;
+          }
         }
       }
-    }
-    if (prey && a.hunger < 92) {
-      a.task = 'fighting';
-      this.moveTowards(a, prey.x, prey.y, cfg.speed, false);
-      if (bestD < 1.25 && a.attackCooldown === 0) {
-        prey.hp -= cfg.dmg;
-        if (prey.hp <= 0) {
-          a.hunger = 100;
-          a.kills++;
+      if (prey && a.hunger < 92) {
+        a.task = 'fighting';
+        this.moveTowards(a, prey.x, prey.y, cfg.speed, false);
+        if (bestD < 1.25 && a.attackCooldown === 0) {
+          const mult = prey.traits.includes('shielded') ? 0.45 : 1;
+          prey.hp -= cfg.dmg * mult;
+          if (prey.hp <= 0) {
+            a.hunger = 100;
+            a.kills++;
+          }
+          a.attackCooldown = cfg.cooldown;
         }
-        a.attackCooldown = cfg.cooldown;
+        return;
       }
-      return;
     }
-    if (a.hunger > 75 && a.reproCooldown === 0 && this.speciesCount[a.species] < cfg.cap) {
+    if (this.laws.reproduction && a.hunger > 75 && a.reproCooldown === 0 && this.speciesCount[a.species] < cfg.cap) {
       const mate = near.find((o) => o.species === a.species && o.id !== a.id && o.reproCooldown === 0);
       if (mate) {
         this.spawnActor(a.species, a.x, a.y, { generation: Math.max(a.generation, mate.generation) + 1 });
@@ -1826,15 +2447,17 @@ export class PlanetWorld {
   }
 
   private stepHerbivore(a: Actor, cfg: HerbivoreCfg) {
-    a.hunger = Math.max(0, a.hunger - 0.025);
-    if (a.hunger <= 0) a.hp -= 0.1;
+    if (this.laws.hunger) {
+      a.hunger = Math.max(0, a.hunger - 0.025);
+      if (a.hunger <= 0) a.hp -= 0.1;
+    }
     const tx = Math.floor(a.x);
     const ty = Math.floor(a.y);
     if (this.inBounds(tx, ty)) {
       const i = this.idx(tx, ty);
       const t = this.terrain[i];
       if (
-        (t === Terrain.Grass || t === Terrain.ForestFloor || t === Terrain.Savanna || t === Terrain.Tundra || t === Terrain.FarmField) &&
+        (t === Terrain.Grass || t === Terrain.ForestFloor || t === Terrain.Savanna || t === Terrain.Tundra || t === Terrain.FarmField || t === Terrain.Enchanted) &&
         a.hunger < 92
       ) {
         a.hunger = Math.min(100, a.hunger + 0.35);
@@ -1849,11 +2472,12 @@ export class PlanetWorld {
     const near = this.queryNearbyActors(a.x, a.y, 6);
     const threat = near.find(
       (o) =>
-        o.species === 'wolf' ||
-        o.species === 'bear' ||
+        (!this.laws.peacefulAnimals && (o.species === 'wolf' || o.species === 'bear')) ||
         o.species === 'zombie' ||
+        o.species === 'skeleton' ||
+        o.species === 'demon' ||
         o.species === 'dragon' ||
-        (cfg.fearsHumans && o.species === 'human' && Math.hypot(o.x - a.x, o.y - a.y) < 3)
+        (cfg.fearsHumans && isCivilizedSpecies(o.species) && Math.hypot(o.x - a.x, o.y - a.y) < 3)
     );
     if (threat) {
       a.task = 'fleeing';
@@ -1861,7 +2485,7 @@ export class PlanetWorld {
       return;
     }
 
-    if (a.hunger > 80 && a.reproCooldown === 0 && this.speciesCount[a.species] < cfg.cap) {
+    if (this.laws.reproduction && a.hunger > 80 && a.reproCooldown === 0 && this.speciesCount[a.species] < cfg.cap) {
       const mate = near.find((o) => o.species === a.species && o.id !== a.id && o.reproCooldown === 0);
       if (mate) {
         this.spawnActor(a.species, a.x, a.y, { generation: Math.max(a.generation, mate.generation) + 1 });
@@ -1902,20 +2526,26 @@ export class PlanetWorld {
         a.targetY = a.y;
       }
     }
-    // Stranded fish (e.g. land raised under it) slowly die
     if (!this.isWater(Math.floor(a.x), Math.floor(a.y))) a.hp -= 0.5;
-    if (a.reproCooldown === 0 && this.speciesCount.fish < cap && Math.random() < 0.004) {
+    if (this.laws.reproduction && a.reproCooldown === 0 && this.speciesCount.fish < cap && Math.random() < 0.004) {
       this.spawnActor('fish', a.x + (Math.random() - 0.5), a.y + (Math.random() - 0.5), { generation: a.generation + 1 });
       a.reproCooldown = 700;
     }
   }
 
-  private stepHuman(a: Actor) {
-    a.hunger = Math.max(0, a.hunger - 0.028);
-    if (a.hunger <= 0) a.hp -= 0.14;
+  private stepCivilized(a: Actor) {
+    const race = a.species as CivRace;
+    const rMeta = RACE_META[race];
+
+    if (this.laws.hunger) {
+      a.hunger = Math.max(0, a.hunger - 0.028);
+      if (a.hunger <= 0) a.hp -= 0.14;
+    } else {
+      a.hunger = 100;
+    }
     if (a.hunger > 60 && a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 0.04);
 
-    let speed = 0.072;
+    let speed = 0.072 * rMeta.speedMul;
     if (a.traits.includes('swift')) speed *= 1.45;
     if (a.inspiredTimer > 0) speed *= 1.45;
     if (a.onBoat) speed *= 1.55;
@@ -1944,20 +2574,27 @@ export class PlanetWorld {
       }
     }
 
-    // 1. Threats & enemies
+    // 1. Threats, madness & enemies
+    const isMad = a.traits.includes('madness');
     const near = this.queryNearbyActors(a.x, a.y, 8.5);
     let enemy: Actor | null = null;
     let enemyDist = 999;
     for (const o of near) {
-      if (o.id === a.id) continue;
-      const isMonster = o.species === 'zombie' || o.species === 'wolf' || o.species === 'bear' || o.species === 'dragon';
+      if (o.id === a.id || o.species === 'fish') continue;
+      const isMonster =
+        o.species === 'zombie' ||
+        o.species === 'skeleton' ||
+        o.species === 'demon' ||
+        o.species === 'dragon' ||
+        o.species === 'ufo' ||
+        (!this.laws.peacefulAnimals && (o.species === 'wolf' || o.species === 'bear'));
       const isWarRival =
-        o.species === 'human' &&
+        isCivilizedSpecies(o.species) &&
         a.kingdomId > 0 &&
         o.kingdomId > 0 &&
         o.kingdomId !== a.kingdomId &&
         kingdom?.relations[o.kingdomId] === 'war';
-      if (isMonster || isWarRival) {
+      if (isMad || o.traits.includes('madness') || isMonster || isWarRival) {
         const d = Math.hypot(o.x - a.x, o.y - a.y);
         if (d < enemyDist) {
           enemyDist = d;
@@ -1968,9 +2605,10 @@ export class PlanetWorld {
 
     if (enemy && !a.onBoat) {
       const shouldFlee =
-        (a.traits.includes('pacifist') && a.hp < a.maxHp * 0.65) ||
-        (enemy.species === 'dragon' && a.weaponTier < 3) ||
-        a.age < 12;
+        !isMad &&
+        ((a.traits.includes('pacifist') && a.hp < a.maxHp * 0.65) ||
+          (enemy.species === 'dragon' && a.weaponTier < 3) ||
+          a.age < 12);
       if (shouldFlee) {
         a.task = 'fleeing';
         this.moveTowards(a, a.x + (a.x - enemy.x) * 3, a.y + (a.y - enemy.y) * 3, speed, false);
@@ -1978,19 +2616,30 @@ export class PlanetWorld {
       }
       a.task = 'fighting';
       this.moveTowards(a, enemy.x, enemy.y, speed, false);
-      if (enemyDist < 1.15 && a.attackCooldown === 0) {
-        let dmg = 10 + a.weaponTier * 7;
+      if (enemyDist < 1.2 && a.attackCooldown === 0) {
+        let dmg = (10 + a.weaponTier * 7 + (a.level - 1) * 2) * rMeta.dmgMul;
         if (a.traits.includes('berserker')) dmg *= 1.55;
+        if (a.traits.includes('strong')) dmg *= 1.35;
         if (a.traits.includes('giant')) dmg *= 1.3;
         if (a.traits.includes('blessed')) dmg *= 1.35;
+        if (a.traits.includes('veteran')) dmg *= 1.25;
+        if (a.traits.includes('cursed')) dmg *= 0.7;
+        if (a.traits.includes('eagle_eyed') && Math.random() < 0.3) dmg *= 1.8;
+        if (enemy.traits.includes('shielded')) dmg *= 0.45;
+
         enemy.hp -= dmg;
         if (a.traits.includes('pyromaniac') && Math.random() < 0.18) {
           const etx = Math.floor(enemy.x);
           const ety = Math.floor(enemy.y);
-          if (this.inBounds(etx, ety)) this.fireTimer[this.idx(etx, ety)] = 30;
+          if (this.inBounds(etx, ety)) {
+            const fi = this.idx(etx, ety);
+            this.fireTimer[fi] = 30;
+            this.activeHazards.add(fi);
+          }
         }
         if (enemy.hp <= 0) {
           a.kills++;
+          this.grantXp(a, 15);
           if (enemy.species === 'wolf' || enemy.species === 'bear') a.hunger = Math.min(100, a.hunger + 35);
         }
         a.attackCooldown = 24;
@@ -1998,7 +2647,7 @@ export class PlanetWorld {
       return;
     }
 
-    // 2. Sailing (strictly water-only: boats NEVER move over land!)
+    // 2. Sailing (strictly water-only!)
     if (a.onBoat) {
       const curX = Math.floor(a.x);
       const curY = Math.floor(a.y);
@@ -2029,7 +2678,6 @@ export class PlanetWorld {
       }
 
       if (this.isWalkableLand(ntx, nty)) {
-        // Reached shore! Disembark onto walkable land
         a.x = nx;
         a.y = ny;
         a.onBoat = false;
@@ -2046,14 +2694,13 @@ export class PlanetWorld {
         return;
       }
 
-      // Blocked by map edge or lava -> pick a nearby water or land tile
       a.targetX = a.x + (Math.random() - 0.5) * 16;
       a.targetY = a.y + (Math.random() - 0.5) * 16;
       return;
     }
 
-    // 3. Food: granary, berries/wheat, hunting & fishing
-    if (a.hunger < 48) {
+    // 3. Food
+    if (this.laws.hunger && a.hunger < 48) {
       if (kingdom && kingdom.food > 0) {
         kingdom.food--;
         a.hunger = Math.min(100, a.hunger + 48);
@@ -2069,44 +2716,30 @@ export class PlanetWorld {
           }
           return;
         }
-        let game: Actor | null = null;
-        let gd = 999;
-        for (const o of near) {
-          if (o.species === 'sheep' || o.species === 'deer' || o.species === 'fish') {
-            const d = Math.hypot(o.x - a.x, o.y - a.y);
-            if (d < gd) {
-              gd = d;
-              game = o;
-            }
-          }
-        }
-        if (game) {
-          this.moveTowards(a, game.x, game.y, speed, false);
-          if (gd < 1.5 && a.attackCooldown === 0) {
-            game.hp -= 12 + a.weaponTier * 7;
-            a.attackCooldown = 24;
-            if (game.hp <= 0) {
-              a.hunger = Math.min(100, a.hunger + 55);
-              if (kingdom) kingdom.food += 4;
-            }
-          }
-          return;
-        }
       }
     }
 
     // 4. Found a tribe
-    if (a.kingdomId === 0 && a.age >= 15 && this.kingdoms.size < this.maxKingdoms && Math.random() < 0.015) {
+    if (!isMad && a.kingdomId === 0 && a.age >= 15 && this.kingdoms.size < this.maxKingdoms && Math.random() < 0.015) {
       this.foundNewKingdom(a);
       return;
     }
 
-    // 5. Reproduction with genetic inheritance
-    const humanCap = Math.min(1600, Math.round(this.size / 65));
-    if (a.age >= 16 && a.age <= a.maxAge * 0.78 && a.hunger > 62 && a.reproCooldown === 0 && this.speciesCount.human < humanCap) {
+    // 5. Reproduction
+    const totalCiv = this.speciesCount.human + this.speciesCount.elf + this.speciesCount.orc + this.speciesCount.dwarf;
+    const civCap = Math.min(1600, Math.round(this.size / 65));
+    if (
+      this.laws.reproduction &&
+      !isMad &&
+      a.age >= 16 &&
+      a.age <= a.maxAge * 0.78 &&
+      a.hunger > 62 &&
+      a.reproCooldown === 0 &&
+      totalCiv < civCap
+    ) {
       const partner = near.find(
         (o) =>
-          o.species === 'human' &&
+          o.species === a.species &&
           o.id !== a.id &&
           o.sex !== a.sex &&
           o.age >= 16 &&
@@ -2117,13 +2750,13 @@ export class PlanetWorld {
       if (partner) {
         const { traits, mutated } = this.inheritTraits(a, partner);
         const childGen = Math.max(a.generation, partner.generation) + 1;
-        const child = this.spawnActor('human', a.x, a.y, { traits, generation: childGen, kingdomId: a.kingdomId || partner.kingdomId });
+        const child = this.spawnActor(a.species, a.x, a.y, { traits, generation: childGen, kingdomId: a.kingdomId || partner.kingdomId });
         if (child) {
           a.children++;
           partner.children++;
           a.reproCooldown = 360;
           partner.reproCooldown = 360;
-          if (this.particles.length < 450) {
+          if (this.particles.length < 400) {
             this.particles.push({ x: a.x, y: a.y - 0.8, vx: 0, vy: -0.04, color: '#ff7c9c', size: 2.5, life: 24, maxLife: 24, kind: 'heart' });
           }
           if (mutated && childGen >= 3 && Math.random() < 0.35) {
@@ -2134,7 +2767,7 @@ export class PlanetWorld {
     }
 
     // 6. Kingdom duties
-    if (kingdom) {
+    if (kingdom && !isMad) {
       const warEnemyId = Object.keys(kingdom.relations)
         .map(Number)
         .find((oid) => kingdom.relations[oid] === 'war' && this.kingdoms.has(oid));
@@ -2144,7 +2777,6 @@ export class PlanetWorld {
         a.task = 'fighting';
         const moved = this.moveTowards(a, enemyKingdom.capitalX, enemyKingdom.capitalY, speed, false);
 
-        // Conquer enemy territory and capture buildings while advancing!
         const cx = Math.floor(a.x);
         const cy = Math.floor(a.y);
         if (this.inBounds(cx, cy) && this.territory[this.idx(cx, cy)] === warEnemyId) {
@@ -2158,10 +2790,9 @@ export class PlanetWorld {
           }
         }
 
-        // If soldier reaches the enemy capital with no defenders right there, annex the enemy nation!
         if (Math.hypot(a.x - enemyKingdom.capitalX, a.y - enemyKingdom.capitalY) < 3.2) {
           const defenders = this.queryNearbyActors(enemyKingdom.capitalX, enemyKingdom.capitalY, 7).filter(
-            (o) => o.species === 'human' && o.kingdomId === warEnemyId && (o.role === 'warrior' || o.role === 'king')
+            (o) => isCivilizedSpecies(o.species) && o.kingdomId === warEnemyId && (o.role === 'warrior' || o.role === 'king')
           );
           if (defenders.length === 0) {
             for (let ti = 0; ti < this.size; ti++) {
@@ -2189,9 +2820,7 @@ export class PlanetWorld {
             );
             this.emitBurst(enemyKingdom.capitalX, enemyKingdom.capitalY, kingdom.color, 26);
             this.kingdoms.delete(warEnemyId);
-            this.kingdoms.forEach((other) => {
-              delete other.relations[warEnemyId];
-            });
+            this.kingdoms.forEach((other) => delete other.relations[warEnemyId]);
             sound.playKingdomFounded();
             return;
           }
@@ -2241,6 +2870,7 @@ export class PlanetWorld {
             this.useTileResource(idx);
             const bonus = a.traits.includes('genius') ? 2 : 1;
             kingdom.science += a.traits.includes('genius') ? 1.4 : 0.4;
+            this.grantXp(a, 2);
             if (res === ResourceType.Tree) kingdom.wood += 2 * bonus;
             else if (res === ResourceType.Berry || res === ResourceType.Wheat) kingdom.food += 3;
             else if (res === ResourceType.Stone) kingdom.stone += 2 * bonus;
@@ -2357,19 +2987,29 @@ export class PlanetWorld {
     let monsters = 0;
     let maxGen = 1;
     const traitCounts: Record<TraitId, number> = {
-      swift: 0, giant: 0, genius: 0, pacifist: 0, berserker: 0, long_lived: 0, immune: 0, pyromaniac: 0, blessed: 0, infected: 0,
+      swift: 0, giant: 0, strong: 0, genius: 0, pacifist: 0, berserker: 0,
+      long_lived: 0, immune: 0, pyromaniac: 0, eagle_eyed: 0, regeneration: 0,
+      immortal: 0, blessed: 0, shielded: 0, veteran: 0, madness: 0, cursed: 0, infected: 0,
     };
     const speciesCounts: Record<Species, number> = {
-      human: 0, sheep: 0, deer: 0, wolf: 0, bear: 0, fish: 0, zombie: 0, dragon: 0,
+      human: 0, elf: 0, orc: 0, dwarf: 0,
+      sheep: 0, deer: 0, wolf: 0, bear: 0, fish: 0,
+      zombie: 0, skeleton: 0, demon: 0, mage: 0, dragon: 0, ufo: 0,
     };
 
     for (const a of this.actors) {
       speciesCounts[a.species]++;
-      if (a.species === 'human') {
+      if (isCivilizedSpecies(a.species)) {
         humans++;
         if (a.generation > maxGen) maxGen = a.generation;
         for (const t of a.traits) traitCounts[t] = (traitCounts[t] ?? 0) + 1;
-      } else if (a.species === 'zombie' || a.species === 'dragon') {
+      } else if (
+        a.species === 'zombie' ||
+        a.species === 'skeleton' ||
+        a.species === 'demon' ||
+        a.species === 'dragon' ||
+        a.species === 'ufo'
+      ) {
         monsters++;
       } else {
         animals++;
@@ -2379,6 +3019,7 @@ export class PlanetWorld {
     return {
       year: this.year,
       dayProgress: this.dayProgress,
+      age: this.worldAge,
       humans,
       animals,
       monsters,
@@ -2390,7 +3031,10 @@ export class PlanetWorld {
   }
 
   public getFloraStats(): FloraStats {
-    const trees: Record<TreeKind, number> = { oak: 0, pine: 0, palm: 0, cactus: 0 };
+    const trees: Record<TreeKind, number> = {
+      oak: 0, pine: 0, palm: 0, cactus: 0,
+      enchanted: 0, corrupted: 0, mushroom: 0, infernal: 0, jungle: 0,
+    };
     const out: FloraStats = { trees, berries: 0, wheat: 0, stone: 0, iron: 0, gold: 0, astral: 0, landTiles: 0, biomes: {} };
     for (let i = 0; i < this.size; i++) {
       const t = this.terrain[i];
@@ -2447,6 +3091,9 @@ export class PlanetWorld {
       year: this.year,
       tickCount: this.tickCount,
       dayProgress: this.dayProgress,
+      worldAge: this.worldAge,
+      laws: { ...this.laws },
+      history: this.history.map((h) => ({ ...h })),
       terrain: this.terrain.slice(),
       elevation: this.elevation.slice(),
       moisture: this.moisture.slice(),
@@ -2463,6 +3110,7 @@ export class PlanetWorld {
       ),
       chronicles: this.chronicles.map((c) => ({ ...c })),
       clouds: this.clouds.map((c) => ({ ...c, puffs: c.puffs.map((p) => ({ ...p })) })),
+      tornadoes: this.tornadoes.map((t) => ({ ...t })),
       wind: { ...this.wind },
       nextActorId: this.nextActorId,
       nextBuildingId: this.nextBuildingId,
@@ -2482,6 +3130,9 @@ export class PlanetWorld {
     w.year = d.year;
     w.tickCount = d.tickCount;
     w.dayProgress = d.dayProgress ?? 0.3;
+    w.worldAge = d.worldAge ?? 'hope';
+    w.laws = { ...DEFAULT_WORLD_LAWS, ...(d.laws ?? {}) };
+    w.history = d.history ?? [];
     w.terrain.set(d.terrain);
     w.elevation.set(d.elevation);
     w.moisture.set(d.moisture);
@@ -2491,11 +3142,14 @@ export class PlanetWorld {
     if (d.fireTimer) w.fireTimer.set(d.fireTimer);
     if (d.lavaHeat) w.lavaHeat.set(d.lavaHeat);
     w.territory.set(d.territory);
-    w.actors = d.actors ?? [];
+    w.actors = (d.actors ?? []).map((a) => ({ ...a, level: a.level ?? 1, xp: a.xp ?? 0 }));
     w.buildings = d.buildings ?? [];
-    w.kingdoms = new Map(d.kingdoms ?? []);
+    w.kingdoms = new Map(
+      (d.kingdoms ?? []).map(([id, k]) => [id, { ...k, race: k.race ?? 'human', soldiers: k.soldiers ?? 0, territoryTiles: k.territoryTiles ?? 0, warsWon: k.warsWon ?? 0 }])
+    );
     w.chronicles = d.chronicles ?? [];
     w.clouds = d.clouds ?? [];
+    w.tornadoes = d.tornadoes ?? [];
     w.wind = d.wind ?? { angle: 0.3, speed: 0.035 };
     w.nextActorId = d.nextActorId ?? 100000;
     w.nextBuildingId = d.nextBuildingId ?? 100000;

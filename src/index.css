@@ -99,13 +99,13 @@ button {
 /* Top Bar */
 .top-hud {
   position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
+  top: 10px;
+  left: 10px;
+  right: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   pointer-events: none;
   z-index: 20;
 }
@@ -117,41 +117,45 @@ button {
 .brand-cluster {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 14px;
+  gap: 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-md);
+  min-width: 0;
 }
 
 .brand-title {
   font-family: var(--font-display);
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .brand-subtitle {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   color: var(--ink-muted);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .world-metrics {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding-left: 12px;
+  gap: 9px;
+  padding-left: 10px;
   border-left: 1px solid var(--hairline);
 }
 
 .metric-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .metric-chip strong {
@@ -163,22 +167,23 @@ button {
 .time-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px;
+  gap: 2px;
+  padding: 5px;
   border-radius: var(--radius-md);
+  flex-shrink: 0;
 }
 
 .speed-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-width: 36px;
-  height: 32px;
-  padding: 0 9px;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--ink-secondary);
   transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
@@ -200,28 +205,30 @@ button {
 
 .hud-divider {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background-color: var(--hairline);
-  margin: 0 4px;
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .action-cluster {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px;
+  gap: 3px;
+  padding: 5px;
   border-radius: var(--radius-md);
+  flex-shrink: 0;
 }
 
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
+  gap: 4px;
+  height: 30px;
+  padding: 0 7px;
   border-radius: var(--radius-sm);
-  font-size: 0.78rem;
+  font-size: 0.73rem;
   font-weight: 500;
   white-space: nowrap;
   color: var(--ink-secondary);
@@ -241,20 +248,20 @@ button {
 /* Floating Toast / Live Chronicle Ticker */
 .chronicle-toast {
   position: absolute;
-  top: 66px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
+  padding: 5px 14px;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   color: var(--ink-secondary);
   z-index: 15;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
-  max-width: min(560px, 90vw);
+  max-width: min(540px, 84vw);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -283,7 +290,7 @@ button {
   align-items: center;
   gap: 8px;
   z-index: 20;
-  max-width: calc(100vw - 24px);
+  max-width: min(760px, calc(100vw - 470px));
 }
 
 .powers-subbar {
@@ -977,12 +984,62 @@ button {
   color: #fff;
 }
 
+/* World Laws Toggle Pill & Age Chip */
+.law-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  background-color: var(--surface-3);
+  color: var(--ink-muted);
+  border: 1px solid var(--hairline-strong);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.law-pill.is-on {
+  background-color: rgba(114, 189, 134, 0.18);
+  color: var(--accent-sage);
+  border-color: var(--accent-sage);
+}
+
+.age-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--surface-2);
+  border: 1px solid var(--hairline-strong);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.age-chip:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--accent-amber);
+}
+
+.age-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
 @media (max-width: 960px) {
   .world-metrics {
     display: none;
   }
   .minimap-cluster {
     display: none;
+  }
+  .powers-dock-wrapper {
+    max-width: calc(100vw - 24px);
   }
   .side-drawer {
     top: 62px;

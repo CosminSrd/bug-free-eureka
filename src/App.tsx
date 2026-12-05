@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   Save,
+  Scale,
   Sparkles,
   Volume2,
   VolumeX,
@@ -37,6 +38,7 @@ import {
   ResourceType,
   TERRAIN_NAMES,
   TREE_KIND_NAMES,
+  WORLD_AGES,
   treeKindForTerrain,
 } from './engine/types';
 import type {
@@ -378,6 +380,7 @@ export default function App() {
       pointerStateRef.current.isPanning = false;
       activePointersRef.current.clear();
       pinchStateRef.current = null;
+      worldRef.current?.releaseGrabbedActors();
       setIsGrabbing(false);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -480,6 +483,11 @@ export default function App() {
 
     p.isPanning = false;
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+    if (activeTool === 'magnet') {
+      worldRef.current!.grabActorsAt(wx, wy, brushRadius);
+      setIsGrabbing(true);
+      return;
+    }
     worldRef.current!.applyGodTool(activeTool, wx, wy, brushRadius);
     p.lastSpawnMs = performance.now();
     setStats(worldRef.current!.getSnapshotStats());
@@ -491,6 +499,7 @@ export default function App() {
       pointerStateRef.current.isDown = false;
       pointerStateRef.current.isPanning = false;
       activePointersRef.current.clear();
+      worldRef.current?.releaseGrabbedActors();
       setIsGrabbing(false);
     }
 
@@ -549,6 +558,12 @@ export default function App() {
 
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
     const world = worldRef.current!;
+
+    if (p.isDown && activeTool === 'magnet') {
+      world.moveGrabbedActors(wx, wy);
+      return;
+    }
+
     const tx = Math.floor(wx);
     const ty = Math.floor(wy);
 
@@ -589,11 +604,17 @@ export default function App() {
       world.applyGodTool(activeTool, wx, wy, brushRadius);
     } else if (
       (activeTool === 'spawn_human' ||
+        activeTool === 'spawn_elf' ||
+        activeTool === 'spawn_orc' ||
+        activeTool === 'spawn_dwarf' ||
         activeTool === 'spawn_sheep' ||
         activeTool === 'spawn_deer' ||
         activeTool === 'spawn_wolf' ||
         activeTool === 'spawn_bear' ||
         activeTool === 'spawn_fish' ||
+        activeTool === 'spawn_mage' ||
+        activeTool === 'spawn_skeleton' ||
+        activeTool === 'spawn_demon' ||
         activeTool === 'plague_zombie') &&
       performance.now() - p.lastSpawnMs > 115
     ) {
@@ -609,6 +630,9 @@ export default function App() {
     }
 
     const p = pointerStateRef.current;
+    if (p.isDown && activeTool === 'magnet') {
+      worldRef.current?.releaseGrabbedActors();
+    }
     if (p.isDown && !p.moved && (activeTool === 'inspect' || e.button === 2)) {
       const { wx, wy } = screenToWorld(e.clientX, e.clientY);
       tryInspectAt(wx, wy);
@@ -672,8 +696,17 @@ export default function App() {
             <div className="metric-chip" title="Año actual de la simulación">
               Año <strong>{stats.year}</strong>
             </div>
-            <div className="metric-chip" title="Población humana viva">
-              Humanos <strong>{stats.humans}</strong>
+            <button
+              id="hud-age-chip"
+              className="age-chip"
+              onClick={() => toggleDrawer('laws')}
+              title={`Era actual: ${WORLD_AGES[stats.age].name} — ${WORLD_AGES[stats.age].desc}. Clic para cambiar.`}
+            >
+              <span className="age-dot" style={{ backgroundColor: WORLD_AGES[stats.age].color }} />
+              <span>{WORLD_AGES[stats.age].name}</span>
+            </button>
+            <div className="metric-chip" title="Población civilizada viva (Humanos, Elfos, Orcos y Enanos)">
+              Pob <strong>{stats.humans}</strong>
             </div>
             <div className="metric-chip" title="Animales salvajes vivos">
               Fauna <strong>{stats.animals}</strong>
@@ -709,6 +742,15 @@ export default function App() {
 
         {/* World Panels & Toggles */}
         <div className="action-cluster hud-panel">
+          <button
+            id="open-laws-btn"
+            className={`icon-btn ${drawerMode === 'laws' ? 'is-active' : ''}`}
+            onClick={() => toggleDrawer('laws')}
+            title="Leyes del Mundo y Edades"
+          >
+            <Scale size={15} />
+            <span>Leyes</span>
+          </button>
           <button
             id="open-kingdoms-btn"
             className={`icon-btn ${drawerMode === 'kingdoms' ? 'is-active' : ''}`}
@@ -988,7 +1030,11 @@ export default function App() {
             <span>{currentToolDef.desc}</span>
           </div>
 
-          {activeTool !== 'inspect' && activeTool !== 'world_peace' && (
+          {activeTool !== 'inspect' &&
+            activeTool !== 'world_peace' &&
+            activeTool !== 'infinity_coin' &&
+            activeTool !== 'spark_war' &&
+            activeTool !== 'rebellion_spark' && (
             <div className="brush-group">
               <span className="brush-label">Radio</span>
               {BRUSH_SIZES.map((sz, i) => (

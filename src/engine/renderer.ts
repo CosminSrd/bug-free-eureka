@@ -1,4 +1,4 @@
-import { ResourceType, Terrain, treeKindForTerrain } from './types';
+import { isCivilizedSpecies, ResourceType, Terrain, treeKindForTerrain, WORLD_AGES } from './types';
 import type { Actor, Building, Cloud, GodToolId } from './types';
 import type { PlanetWorld } from './world';
 
@@ -21,6 +21,13 @@ const TERRAIN_RGB: Record<number, [number, number, number]> = {
   [Terrain.FarmField]: [150, 132, 70],
   [Terrain.Desert]: [228, 190, 122],
   [Terrain.Tundra]: [148, 158, 136],
+  [Terrain.Enchanted]: [84, 196, 144],
+  [Terrain.Corrupted]: [68, 62, 82],
+  [Terrain.Infernal]: [118, 48, 38],
+  [Terrain.Mushroom]: [78, 146, 116],
+  [Terrain.Swamp]: [74, 108, 76],
+  [Terrain.Jungle]: [46, 128, 56],
+  [Terrain.Ice]: [188, 228, 248],
 };
 
 const FLOWER_COLORS: Array<[number, number, number]> = [
@@ -260,6 +267,27 @@ export class PlanetRenderer {
         f(2, 1, 2, 5, '#4c9a4f');
         f(0, 2, 1, 2, '#4c9a4f');
         f(5, 1, 1, 2, '#4c9a4f');
+      } else if (kind === 'enchanted') {
+        f(2, 4, 2, 2, '#6b5c4c');
+        f(0, 1, 6, 3, '#38c99b');
+        f(1, 0, 4, 2, '#7af5c4');
+        f(2, 1, 2, 1, '#ffe680');
+      } else if (kind === 'corrupted') {
+        f(2, 2, 2, 4, '#362e3d');
+        f(0, 1, 6, 2, '#4a3f57');
+      } else if (kind === 'mushroom') {
+        f(2, 3, 2, 3, '#e8dfc8');
+        f(0, 1, 6, 2, '#d94848');
+        f(1, 1, 1, 1, '#ffffff');
+        f(4, 2, 1, 1, '#ffffff');
+      } else if (kind === 'infernal') {
+        f(2, 4, 2, 2, '#292222');
+        f(0, 1, 6, 3, '#c94024');
+        f(1, 0, 4, 2, '#ff8a3d');
+      } else if (kind === 'jungle') {
+        f(2, 4, 2, 2, '#4f3520');
+        f(0, 0, 6, 4, '#1e6e36');
+        f(1, 0, 4, 2, '#359c4d');
       } else {
         const pal = OAK_PALETTES[hash2(tx, ty) % OAK_PALETTES.length];
         f(2, 4, 2, 2, '#4a321f');
@@ -351,7 +379,9 @@ export class PlanetRenderer {
     const puffs = [...c.puffs].sort((a, b) => a.dy - b.dy);
 
     const palette =
-      c.kind === 'storm'
+      c.kind === 'acid'
+        ? { base: '#3d692c', mid: '#639e3c', top: '#a8e05f' }
+        : c.kind === 'storm'
         ? { base: '#3f4652', mid: '#5f6774', top: '#8b939f' }
         : c.kind === 'rain'
         ? { base: '#a9b5c3', mid: '#cdd6e0', top: '#f1f5f9' }
@@ -541,12 +571,30 @@ export class PlanetRenderer {
       ctx.fillRect(offX + p.x * z - s / 2, offY + p.y * z - s / 2, s, s);
     }
 
+    // Tornadoes
+    for (const t of world.tornadoes) {
+      const tx = offX + t.x * z;
+      const ty = offY + t.y * z;
+      if (tx < -80 || ty < -120 || tx > viewW + 80 || ty > viewH + 80) continue;
+      const r = t.radius * z;
+      for (let ring = 0; ring < 7; ring++) {
+        const frac = ring / 6;
+        const wob = Math.sin(tick * 0.35 + ring * 1.1) * r * 0.16;
+        const rr = r * (0.25 + frac * 0.75);
+        ctx.strokeStyle = `rgba(215, 226, 236, ${(0.55 - frac * 0.15).toFixed(2)})`;
+        ctx.lineWidth = Math.max(1.5, z * 0.25);
+        ctx.beginPath();
+        ctx.ellipse(tx + wob, ty - frac * r * 1.8, rr, rr * 0.35, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
     // Particles
     const pScale = Math.max(0.8, z / 6);
     for (const p of world.particles) {
       const px = offX + p.x * z;
       const py = offY + p.y * z;
-      if (px < -60 || py < -200 || px > viewW + 60 || py > viewH + 60) continue;
+      if (px < -120 || py < -260 || px > viewW + 120 || py > viewH + 120) continue;
       const alpha = Math.max(0.1, p.life / p.maxLife);
       ctx.globalAlpha = alpha;
       if (p.kind === 'bolt') {
@@ -563,6 +611,33 @@ export class PlanetRenderer {
         ctx.beginPath();
         ctx.arc(px, py, z * 1.4, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'laser' && p.tx !== undefined && p.ty !== undefined) {
+        const ltx = offX + p.tx * z;
+        const lty = offY + p.ty * z;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(2, z * 0.26);
+        ctx.beginPath();
+        ctx.moveTo(px, py - z * 2);
+        ctx.lineTo(ltx, lty);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(120, 255, 180, 0.45)';
+        ctx.beginPath();
+        ctx.arc(ltx, lty, z * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'nuke') {
+        const expand = 1 - alpha;
+        const rad = (0.3 + expand * 0.9) * p.size * z;
+        ctx.fillStyle = '#fff5b0';
+        ctx.beginPath();
+        ctx.arc(px, py - rad * 0.55, rad * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff7b29';
+        ctx.fillRect(px - rad * 0.14, py - rad * 0.55, rad * 0.28, rad * 0.58);
+        ctx.strokeStyle = '#ffd666';
+        ctx.lineWidth = Math.max(2, z * 0.3);
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.stroke();
       } else if (p.kind === 'ring') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = Math.max(1.5, z * 0.2);
@@ -585,19 +660,38 @@ export class PlanetRenderer {
     // Clouds: shadows -> rain -> bodies
     if (opts.showClouds) this.drawClouds(ctx, world, offX, offY, z, viewW, viewH);
 
-    // Day / night atmosphere
-    const night = Math.max(0, Math.sin((world.dayProgress - 0.55) * Math.PI * 2) * 0.26);
+    // World Age & Day/Night atmospheric tint
+    const mapLeft = Math.max(0, offX);
+    const mapTop = Math.max(0, offY);
+    const mapW = Math.min(viewW, world.width * z);
+    const mapH = Math.min(viewH, world.height * z);
+    const ageTint = WORLD_AGES[world.worldAge]?.tint;
+    if (ageTint) {
+      ctx.fillStyle = ageTint;
+      ctx.fillRect(mapLeft, mapTop, mapW, mapH);
+    }
+    const night = Math.max(0, Math.sin((world.dayProgress - 0.55) * Math.PI * 2) * 0.24);
     if (night > 0.01) {
       ctx.fillStyle = `rgba(10, 22, 48, ${night.toFixed(3)})`;
-      ctx.fillRect(Math.max(0, offX), Math.max(0, offY), Math.min(viewW, world.width * z), Math.min(viewH, world.height * z));
+      ctx.fillRect(mapLeft, mapTop, mapW, mapH);
     }
 
     // Brush preview
-    if (opts.hoverTile && opts.activeTool !== 'inspect' && opts.activeTool !== 'world_peace') {
+    if (
+      opts.hoverTile &&
+      opts.activeTool !== 'inspect' &&
+      opts.activeTool !== 'world_peace' &&
+      opts.activeTool !== 'infinity_coin'
+    ) {
       const hx = offX + (opts.hoverTile.x + 0.5) * z;
       const hy = offY + (opts.hoverTile.y + 0.5) * z;
-      const single = opts.activeTool === 'spawn_champion' || opts.activeTool === 'spawn_dragon';
-      ctx.strokeStyle = 'rgba(255, 214, 102, 0.9)';
+      const single =
+        opts.activeTool === 'spawn_champion' ||
+        opts.activeTool === 'spawn_dragon' ||
+        opts.activeTool === 'spawn_ufo' ||
+        opts.activeTool === 'spark_war' ||
+        opts.activeTool === 'rebellion_spark';
+      ctx.strokeStyle = opts.activeTool === 'magnet' ? 'rgba(120, 220, 255, 0.92)' : 'rgba(255, 214, 102, 0.9)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(hx, hy, Math.max(4, (single ? 1 : opts.brushRadius + 0.4) * z), 0, Math.PI * 2);
@@ -854,6 +948,36 @@ export class PlanetRenderer {
         R(5.8, 2.4, 0.9, 2.2, '#4c9a4f');
         R(4.9, 4.2, 1.8, 0.9, '#4c9a4f');
         if (hv % 4 === 0) R(3.6, 1, 1, 0.7, '#f07c9c');
+      } else if (kind === 'enchanted') {
+        R(3.4, 4.4, 1.2, 3.4, '#8f7d6a');
+        R(0.6, 1.6, 6.8, 3.2, '#2ec296');
+        R(1.4, 0.4, 5.2, 2.2, '#6df2c4');
+        R(2.2, 1.2, 1.2, 1, '#fff099');
+        R(4.8, 2.4, 1, 0.9, '#99f6ff');
+      } else if (kind === 'corrupted') {
+        R(3.4, 3, 1.2, 4.8, '#362e3d');
+        R(1.4, 2.2, 2.2, 0.9, '#443a4f');
+        R(4.4, 1.6, 2.2, 0.9, '#443a4f');
+        R(2.2, 1, 1, 1.4, '#52465e');
+        R(5.4, 0.8, 1, 1.2, '#52465e');
+      } else if (kind === 'mushroom') {
+        R(3, 4.2, 2, 3.6, '#ece4d0');
+        R(3.4, 4.4, 0.6, 3.2, '#ffffff');
+        R(0.6, 2, 6.8, 2.6, '#d94545');
+        R(1.6, 1, 4.8, 1.4, '#eb5b5b');
+        R(1.6, 2.4, 1, 1, '#ffffff');
+        R(4.8, 2.2, 1.1, 1, '#ffffff');
+        R(3.4, 1.4, 0.9, 0.9, '#ffffff');
+      } else if (kind === 'infernal') {
+        R(3.4, 4.5, 1.2, 3.2, '#2b2323');
+        R(0.8, 1.8, 6.4, 2.8, '#b83820');
+        R(1.6, 0.6, 4.8, 2, '#f06a29');
+        R(2.8, 1.2, 2, 1, '#ffd24c');
+      } else if (kind === 'jungle') {
+        R(3.3, 4, 1.4, 3.8, '#543822');
+        R(0.2, 1.6, 7.6, 2.8, '#1b6332');
+        R(0.8, 0.4, 6.4, 2.2, '#2d8a45');
+        R(2, 0.8, 2.6, 1.1, '#4db05b');
       } else {
         const pal = OAK_PALETTES[hv % OAK_PALETTES.length];
         R(3.5, 4.5, 1, 3, '#5a3b22');
@@ -1092,8 +1216,8 @@ export class PlanetRenderer {
     if (z < 9) {
       const s = Math.max(1.6, z * 0.42);
       let c = '#c7b293';
-      if (a.species === 'human') {
-        c = a.kingdomId > 0 ? world.kingdoms.get(a.kingdomId)?.color ?? '#c7b293' : '#e9dcc4';
+      if (isCivilizedSpecies(a.species)) {
+        c = a.kingdomId > 0 ? world.kingdoms.get(a.kingdomId)?.color ?? '#c7b293' : a.species === 'orc' ? '#72a852' : '#e9dcc4';
         if (a.onBoat) c = '#f5f2eb';
       } else if (a.species === 'sheep') c = '#f2f0e8';
       else if (a.species === 'deer') c = '#b07a45';
@@ -1101,8 +1225,19 @@ export class PlanetRenderer {
       else if (a.species === 'bear') c = '#6b4a2f';
       else if (a.species === 'fish') c = 'rgba(255, 170, 90, 0.7)';
       else if (a.species === 'zombie') c = '#88c440';
+      else if (a.species === 'skeleton') c = '#e8e8e0';
+      else if (a.species === 'demon') c = '#ff442b';
+      else if (a.species === 'mage') c = '#8ceeff';
       else if (a.species === 'dragon') c = '#e8452f';
-      const sz = a.species === 'dragon' ? s * 2.4 : a.species === 'bear' ? s * 1.3 : a.species === 'fish' ? s * 0.7 : s;
+      else if (a.species === 'ufo') c = '#66ffaa';
+      const sz =
+        a.species === 'dragon' || a.species === 'ufo'
+          ? s * 2.4
+          : a.species === 'bear' || a.species === 'demon'
+          ? s * 1.35
+          : a.species === 'fish'
+          ? s * 0.7
+          : s;
       ctx.fillStyle = c;
       ctx.fillRect(sx - sz / 2, sy - sz, sz, sz);
       return;
@@ -1198,6 +1333,21 @@ export class PlanetRenderer {
         ctx.globalAlpha = 1;
         return;
       }
+      case 'ufo': {
+        uu = u * 1.6;
+        shadow(3.4, 1, 0.4);
+        const lift = -4.2 + Math.sin(tick * 0.1 + a.id) * 0.4;
+        const Rl = (gx: number, gy: number, gw: number, gh: number, c: string) => R(gx, gy + lift, gw, gh, c);
+        Rl(-3.6, -1.4, 7.2, 1.6, '#7b8794');
+        Rl(-2.8, -2, 5.6, 0.8, '#a6b2bf');
+        Rl(-1.6, -3.4, 3.2, 1.6, '#66f7ff');
+        Rl(-0.8, -3.1, 1.2, 0.6, '#d9fdff');
+        const blink = Math.floor(tick / 6) % 2 === 0;
+        Rl(-2.8, -0.8, 0.8, 0.6, blink ? '#66ff99' : '#ffd666');
+        Rl(0, -0.8, 0.8, 0.6, blink ? '#ffd666' : '#66ff99');
+        Rl(2, -0.8, 0.8, 0.6, blink ? '#66ff99' : '#ffd666');
+        return;
+      }
       case 'dragon': {
         uu = u * 2.1;
         ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
@@ -1225,9 +1375,47 @@ export class PlanetRenderer {
         }
         return;
       }
+      case 'skeleton': {
+        shadow(2, 0.6);
+        const l1 = moving && phase ? 0.5 : 0;
+        R(-1.1, -2.2, 0.6, 2.2 - l1, '#dedcd2');
+        R(0.5, -2.2, 0.6, 2.2 - (moving && !phase ? 0.5 : 0), '#dedcd2');
+        R(-1.2, -5, 2.4, 2.6, '#eae8de');
+        R(-0.7, -4.4, 1.4, 0.5, '#2b2d30');
+        R(-0.7, -3.5, 1.4, 0.5, '#2b2d30');
+        R(-1.2, -7.3, 2.4, 2.2, '#f5f4ec');
+        R(0.3, -6.5, 0.6, 0.6, '#141518');
+        R(1.8, -6.6, 0.5, 3.2, '#b0b8c0');
+        return;
+      }
+      case 'demon': {
+        uu = u * 1.15;
+        shadow(2.4, 0.7);
+        const l1 = moving && phase ? 0.5 : 0;
+        R(-1.4, -2.4, 1, 2.4 - l1, '#7a1c1c');
+        R(0.4, -2.4, 1, 2.4 - (moving && !phase ? 0.5 : 0), '#7a1c1c');
+        R(-1.8, -5.4, 3.6, 3.2, '#c92e24');
+        R(-1.3, -7.7, 2.6, 2.4, '#d93829');
+        R(-1.6, -8.8, 0.6, 1.2, '#241a1a');
+        R(1.0, -8.8, 0.6, 1.2, '#241a1a');
+        R(0.5, -6.9, 0.5, 0.5, '#ffd24c');
+        R(2.1, -7.2, 0.6, 3.8, '#ff8a3d');
+        return;
+      }
+      case 'mage': {
+        shadow(2.2, 0.7);
+        R(-1.8, -5.2, 3.6, 5.2, '#f2f5fa');
+        R(-1.8, -5.2, 3.6, 0.7, '#ffd666');
+        R(-1.1, -7.4, 2.2, 2.2, '#f2cfb6');
+        R(-1.8, -8.0, 3.6, 0.8, '#d9e8f5');
+        R(-1.0, -9.8, 2.0, 1.8, '#d9e8f5');
+        R(2.0, -8.4, 0.5, 7.6, '#7a5230');
+        R(1.7, -9.2, 1.1, 1.1, '#66f7ff');
+        return;
+      }
     }
 
-    // Humans & zombies
+    // Boats (civilized races on water)
     if (a.onBoat) {
       const bob = Math.sin(tick * 0.12 + a.id) * 0.25;
       const kc = world.kingdoms.get(a.kingdomId)?.color ?? '#d9a74a';
@@ -1240,18 +1428,41 @@ export class PlanetRenderer {
       return;
     }
 
+    // Civilized races (Human, Elf, Orc, Dwarf) & Zombies
     const isZombie = a.species === 'zombie';
-    const scale = a.traits.includes('giant') ? 1.3 : a.age < 14 && !isZombie ? 0.72 : 1;
+    const isDwarf = a.species === 'dwarf';
+    const isOrc = a.species === 'orc';
+    const isElf = a.species === 'elf';
+
+    let scale = a.traits.includes('giant') ? 1.3 : a.age < 14 && !isZombie ? 0.72 : 1;
+    if (isOrc) scale *= 1.12;
+    if (isDwarf) scale *= 0.86;
     uu = u * scale * 0.95;
+
     const tunic = isZombie ? '#4a5a44' : a.kingdomId > 0 ? world.kingdoms.get(a.kingdomId)?.color ?? '#9da8b3' : '#c7b293';
     const skin = isZombie || a.traits.includes('infected') ? '#8ec452' : a.skinTone;
 
+    // Status Auras (Blessed, Shielded, Madness)
     if (a.traits.includes('blessed')) {
       ctx.fillStyle = 'rgba(255, 214, 102, 0.22)';
       ctx.beginPath();
       ctx.arc(sx, sy - 4 * uu, 4.6 * uu, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (a.traits.includes('shielded')) {
+      ctx.strokeStyle = 'rgba(120, 213, 255, 0.85)';
+      ctx.lineWidth = Math.max(1, 0.4 * uu);
+      ctx.beginPath();
+      ctx.arc(sx, sy - 4 * uu, 4.4 * uu, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (a.traits.includes('madness')) {
+      ctx.fillStyle = 'rgba(255, 64, 100, 0.25)';
+      ctx.beginPath();
+      ctx.arc(sx, sy - 4 * uu, 4.2 * uu, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     shadow(2.1, 0.7);
 
     const l1 = moving && phase ? 0.6 : 0;
@@ -1269,10 +1480,20 @@ export class PlanetRenderer {
       R(1.55, -4.8 + (moving && !phase ? 0.3 : 0), 0.7, 2.3, skin);
     }
     R(-1.2, -7.3, 2.4, 2.3, skin);
-    R(0.55, -6.5, 0.4, 0.45, '#1b1b1b');
+    R(0.55, -6.5, 0.4, 0.45, isOrc ? '#ff5c47' : '#1b1b1b');
+
+    // Race-distinct facial features
+    if (isElf) {
+      R(-1.8, -6.6, 0.6, 0.5, skin); // Pointed elf ear
+    } else if (isOrc) {
+      R(0.7, -5.6, 0.4, 0.6, '#f2efe4'); // Orc tusk
+    } else if (isDwarf) {
+      R(-1.1, -5.6, 2.3, 1.6, a.hairColor); // Thick dwarven beard
+    }
+
     if (!isZombie) {
       R(-1.3, -7.75, 2.6, 0.85, a.hairColor);
-      R(-1.3, -7.3, 0.7, a.sex === 'F' ? 2.6 : 1.1, a.hairColor);
+      R(-1.3, -7.3, 0.7, a.sex === 'F' || isElf ? 2.6 : 1.1, a.hairColor);
     }
     if (a.role === 'king') {
       R(-1.35, -8.75, 2.7, 1.05, '#ffd24c');

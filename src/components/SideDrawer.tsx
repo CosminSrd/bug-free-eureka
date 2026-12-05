@@ -7,12 +7,15 @@ import {
   Dna,
   Download,
   Eye,
+  Flame,
   FolderOpen,
   Globe,
   Heart,
   Leaf,
   Save,
+  Scale,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Swords,
@@ -23,14 +26,19 @@ import {
 } from 'lucide-react';
 import {
   ALL_SPECIES,
+  ALL_TRAITS,
   HERITABLE_TRAITS,
+  isCivilizedSpecies,
   MAP_PRESETS,
   MAP_SIZES,
+  RACE_META,
   ResourceType,
   SPECIES_NAMES,
   TECH_META,
   TRAITS,
   TREE_KIND_NAMES,
+  WORLD_AGE_ORDER,
+  WORLD_AGES,
 } from '../engine/types';
 import type {
   Actor,
@@ -40,11 +48,12 @@ import type {
   SaveMeta,
   Species,
   TreeKind,
+  WorldLaws,
   WorldSnapshotStats,
 } from '../engine/types';
 import { PlanetWorld, randomSeed } from '../engine/world';
 
-export type DrawerMode = 'actor' | 'kingdoms' | 'ecosystem' | 'genetics' | 'chronicles' | 'world' | null;
+export type DrawerMode = 'actor' | 'kingdoms' | 'ecosystem' | 'genetics' | 'chronicles' | 'laws' | 'world' | null;
 
 interface SideDrawerProps {
   mode: DrawerMode;
@@ -93,7 +102,21 @@ const TASK_LABELS: Record<string, string> = {
   swimming: 'Nadando',
 };
 
-const TREE_KINDS: TreeKind[] = ['oak', 'pine', 'palm', 'cactus'];
+const TREE_KINDS: TreeKind[] = ['oak', 'pine', 'palm', 'cactus', 'enchanted', 'corrupted', 'mushroom', 'infernal', 'jungle'];
+
+const LAW_ITEMS: Array<{ key: keyof WorldLaws; label: string; desc: string }> = [
+  { key: 'diplomacy', label: 'Diplomacia y Guerras', desc: 'Las naciones declaran guerras y alianzas solas.' },
+  { key: 'rebellions', label: 'Rebeliones', desc: 'Los imperios grandes pueden sufrir guerras civiles.' },
+  { key: 'hunger', label: 'Hambre', desc: 'Las criaturas necesitan recolectar comida para sobrevivir.' },
+  { key: 'oldAge', label: 'Envejecimiento', desc: 'Las criaturas mueren de viejas (salvo Inmortales).' },
+  { key: 'reproduction', label: 'Reproducción', desc: 'Permite nacimientos y evolución generacional.' },
+  { key: 'fireSpread', label: 'Propagación del Fuego', desc: 'El fuego se extiende por bosques y granjas.' },
+  { key: 'naturalDisasters', label: 'Desastres y Monstruos', desc: 'Aparecen esqueletos, demonios e incendios en eras oscuras/solares.' },
+  { key: 'peacefulAnimals', label: 'Animales Pacíficos', desc: 'Lobos y osos dejan de atacar a otras criaturas.' },
+  { key: 'floraGrowth', label: 'Crecimiento de Flora', desc: 'Los bosques, setas y bayas rebrotan con el tiempo.' },
+  { key: 'dayNightCycle', label: 'Ciclo Día / Noche', desc: 'Alterna luz solar y anocheceres en el planeta.' },
+  { key: 'autoAges', label: 'Cambio Auto de Eras', desc: 'Las Edades del Mundo rotan cada 35 años.' },
+];
 
 export const SideDrawer: React.FC<SideDrawerProps> = ({
   mode,
@@ -122,6 +145,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   const [saveName, setSaveName] = useState('');
   const [seedInput, setSeedInput] = useState(() => String(world.seed));
   const [startFromZero, setStartFromZero] = useState(true);
+  const [editingTraits, setEditingTraits] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const floraStats = useMemo(() => {
@@ -168,6 +192,39 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
     });
   };
 
+  // History chart SVG path
+  const renderHistoryChart = () => {
+    const pts = world.history;
+    if (pts.length < 2) return null;
+    const W = 292;
+    const H = 76;
+    const maxPop = Math.max(10, ...pts.map((p) => p.civPop));
+    const coords = pts.map((p, idx) => {
+      const x = (idx / (pts.length - 1)) * W;
+      const y = H - 6 - (p.civPop / maxPop) * (H - 14);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const linePath = `M ${coords.join(' L ')}`;
+    const areaPath = `${linePath} L ${W},${H} L 0,${H} Z`;
+
+    return (
+      <div className="section-block">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className="section-heading">Historia de Población</span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--accent-amber)' }}>
+            Máx: {maxPop}
+          </span>
+        </div>
+        <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '6px 6px 2px', border: '1px solid var(--hairline)' }}>
+          <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+            <path d={areaPath} fill="rgba(240, 180, 76, 0.18)" />
+            <path d={linePath} fill="none" stroke="#f0b44c" strokeWidth="2" />
+          </svg>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <aside className="side-drawer hud-panel" aria-label="Panel de detalles del mundo">
       <div className="drawer-header">
@@ -194,7 +251,12 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
           )}
           {mode === 'chronicles' && (
             <>
-              <BookOpen size={16} /> Libro de Crónicas
+              <BookOpen size={16} /> Crónicas e Historia
+            </>
+          )}
+          {mode === 'laws' && (
+            <>
+              <Scale size={16} /> Leyes y Edades
             </>
           )}
           {mode === 'world' && (
@@ -209,10 +271,75 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
       </div>
 
       <div className="drawer-body">
+        {mode === 'laws' && (
+          <>
+            <div className="section-block">
+              <span className="section-heading">Edad Actual del Mundo</span>
+              <div className="size-pills">
+                {WORLD_AGE_ORDER.map((ageId) => {
+                  const meta = WORLD_AGES[ageId];
+                  const active = world.worldAge === ageId;
+                  return (
+                    <button
+                      key={ageId}
+                      id={`world-age-${ageId}`}
+                      className={`size-pill ${active ? 'is-active' : ''}`}
+                      onClick={() => {
+                        world.setWorldAge(ageId);
+                        onForceRefresh();
+                      }}
+                      title={meta.desc}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: meta.color }} />
+                        {meta.name.replace(/^Era (?:de las |de la |del |de )/, '')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p style={{ fontSize: '0.74rem', color: 'var(--ink-muted)' }}>
+                {WORLD_AGES[world.worldAge].desc}
+              </p>
+            </div>
+
+            <div className="section-block">
+              <span className="section-heading">Leyes del Mundo</span>
+              <div className="eco-list">
+                {LAW_ITEMS.map((item) => {
+                  const enabled = world.laws[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      id={`law-toggle-${item.key}`}
+                      className="eco-row"
+                      title={item.desc}
+                      onClick={() => {
+                        world.laws[item.key] = !enabled;
+                        onForceRefresh();
+                      }}
+                    >
+                      <div style={{ textAlign: 'left' }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.78rem' }}>{item.label}</div>
+                        <div style={{ fontSize: '0.67rem', color: 'var(--ink-muted)' }}>{item.desc}</div>
+                      </div>
+                      <span
+                        className={`law-pill ${enabled ? 'is-on' : ''}`}
+                      >
+                        {enabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
         {mode === 'actor' && !actor && (
           <div className="section-block">
             <p style={{ color: 'var(--ink-secondary)', fontSize: '0.84rem' }}>
-              Haz clic sobre cualquier humano, barco, animal o criatura en el mapa para examinar sus genes, historia y seguirlo de cerca.
+              Haz clic sobre cualquier humano, elfo, orco, enano, animal o monstruo en el mapa para inspeccionarlo y editar sus rasgos.
             </p>
           </div>
         )}
@@ -241,11 +368,9 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   <Star size={16} fill={actor.isFavorite ? 'currentColor' : 'none'} />
                 </button>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--ink-muted)' }}>
                 <span>
-                  {actor.species === 'human'
-                    ? `${actor.role === 'king' ? 'Monarca' : actor.role === 'warrior' ? 'Guerrero' : 'Colono'} · Gen ${actor.generation}`
-                    : `${SPECIES_NAMES[actor.species]} · Gen ${actor.generation}`}
+                  {SPECIES_NAMES[actor.species]} · Nv.{actor.level} · Gen {actor.generation}
                 </span>
                 <span>{TASK_LABELS[actor.task] ?? actor.task}</span>
               </div>
@@ -272,15 +397,17 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 
               <div className="stat-row">
                 <div className="stat-row-top">
-                  <span>Saciedad / Nutrición</span>
-                  <span>{Math.round(actor.hunger)}%</span>
+                  <span>Experiencia (Nivel {actor.level})</span>
+                  <span>
+                    {actor.xp} / {actor.level * 25} XP
+                  </span>
                 </div>
                 <div className="stat-bar-track">
                   <div
                     className="stat-bar-fill"
                     style={{
-                      width: `${Math.max(0, Math.min(100, actor.hunger))}%`,
-                      backgroundColor: 'var(--accent-amber)',
+                      width: `${Math.max(0, Math.min(100, (actor.xp / (actor.level * 25)) * 100))}%`,
+                      backgroundColor: 'var(--accent-sky)',
                     }}
                   />
                 </div>
@@ -291,18 +418,18 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               <div className="kv-box">
                 <span className="kv-label">Edad / Esperanza</span>
                 <span className="kv-val">
-                  {actor.age} / {actor.maxAge} a
+                  {actor.age} / {actor.traits.includes('immortal') ? '∞' : `${actor.maxAge} a`}
                 </span>
               </div>
               <div className="kv-box">
-                <span className="kv-label">Reino</span>
+                <span className="kv-label">Nación</span>
                 <span className="kv-val">
                   {actor.kingdomId > 0 ? world.kingdoms.get(actor.kingdomId)?.name ?? 'Nómada' : 'Salvaje'}
                 </span>
               </div>
               <div className="kv-box">
                 <span className="kv-label">Descendencia</span>
-                <span className="kv-val">{actor.children} crías</span>
+                <span className="kv-val">{actor.children} hijos</span>
               </div>
               <div className="kv-box">
                 <span className="kv-label">Victorias</span>
@@ -310,7 +437,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               </div>
             </div>
 
-            {actor.species === 'human' && (
+            {isCivilizedSpecies(actor.species) && (
               <div className="section-block">
                 <span className="section-heading">Equipamiento</span>
                 <div className="kv-box" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -323,23 +450,51 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             )}
 
             <div className="section-block">
-              <span className="section-heading">Rasgos y Genética ({actor.traits.length})</span>
-              {actor.traits.length === 0 ? (
-                <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>Sin mutaciones especiales.</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="section-heading">Rasgos ({actor.traits.length})</span>
+                <button
+                  id="toggle-trait-editor-btn"
+                  className="save-load-btn"
+                  onClick={() => setEditingTraits((v) => !v)}
+                >
+                  <SlidersHorizontal size={11} /> {editingTraits ? 'Cerrar editor' : 'Editar rasgos'}
+                </button>
+              </div>
+
+              {editingTraits ? (
+                <div className="traits-wrap">
+                  {ALL_TRAITS.map((tid) => {
+                    const meta = TRAITS[tid];
+                    const has = actor.traits.includes(tid);
+                    return (
+                      <button
+                        key={tid}
+                        className="trait-pill"
+                        style={{
+                          opacity: has ? 1 : 0.42,
+                          border: has ? `1px solid ${meta.color}` : '1px solid transparent',
+                        }}
+                        title={meta.desc}
+                        onClick={() => {
+                          world.toggleActorTrait(actor.id, tid);
+                          onForceRefresh();
+                        }}
+                      >
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: meta.color }} />
+                        {meta.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : actor.traits.length === 0 ? (
+                <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>Sin rasgos especiales. Pulsa "Editar rasgos" para añadir cualquiera.</span>
               ) : (
                 <div className="traits-wrap">
                   {actor.traits.map((tid) => {
                     const meta = TRAITS[tid];
                     return (
                       <span key={tid} className="trait-pill" title={meta.desc}>
-                        <span
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: '50%',
-                            backgroundColor: meta.color,
-                          }}
-                        />
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: meta.color }} />
                         {meta.name}
                       </span>
                     );
@@ -366,13 +521,10 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   onClick={() => {
                     actor.hp = actor.maxHp;
                     actor.hunger = 100;
-                    actor.traits = actor.traits.filter((t) => t !== 'infected');
+                    actor.traits = actor.traits.filter((t) => t !== 'infected' && t !== 'madness' && t !== 'cursed');
                     if (!actor.traits.includes('blessed')) {
-                      actor.traits.push('blessed');
-                      actor.maxHp = Math.round(actor.maxHp * 1.25);
-                      actor.hp = actor.maxHp;
+                      world.toggleActorTrait(actor.id, 'blessed');
                     }
-                    world.emitBurst(actor.x, actor.y, '#ffd666', 14);
                     onForceRefresh();
                   }}
                 >
@@ -386,7 +538,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
         {mode === 'ecosystem' && floraStats && (
           <>
             <div className="section-block">
-              <span className="section-heading">Fauna y Habitantes (clic para ver de cerca)</span>
+              <span className="section-heading">Razas, Fauna y Monstruos (clic para acercar)</span>
               <div className="eco-list">
                 {ALL_SPECIES.map((sp) => {
                   const count = stats.speciesCounts[sp] ?? 0;
@@ -396,7 +548,6 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       className="eco-row"
                       disabled={count === 0}
                       onClick={() => jumpToSpecies(sp)}
-                      title={count > 0 ? `Acercar cámara a un ${SPECIES_NAMES[sp]}` : 'No hay ejemplares vivos'}
                     >
                       <span className="eco-row-name">{SPECIES_NAMES[sp]}</span>
                       <span className="eco-row-right">
@@ -410,7 +561,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             </div>
 
             <div className="section-block">
-              <span className="section-heading">Plantas y Árboles (clic para acercar)</span>
+              <span className="section-heading">Plantas y Árboles de Bioma</span>
               <div className="eco-list">
                 {TREE_KINDS.map((kind) => {
                   const count = floraStats.trees[kind];
@@ -453,28 +604,6 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 </button>
               </div>
             </div>
-
-            <div className="section-block">
-              <span className="section-heading">Minerales del Planeta</span>
-              <div className="kv-grid">
-                <button className="kv-box kv-clickable" onClick={() => jumpToResource(ResourceType.Stone)}>
-                  <span className="kv-label">Piedra</span>
-                  <span className="kv-val">{floraStats.stone}</span>
-                </button>
-                <button className="kv-box kv-clickable" onClick={() => jumpToResource(ResourceType.Iron)}>
-                  <span className="kv-label">Hierro</span>
-                  <span className="kv-val">{floraStats.iron}</span>
-                </button>
-                <button className="kv-box kv-clickable" onClick={() => jumpToResource(ResourceType.Gold)}>
-                  <span className="kv-label">Oro</span>
-                  <span className="kv-val">{floraStats.gold}</span>
-                </button>
-                <button className="kv-box kv-clickable" onClick={() => jumpToResource(ResourceType.AstralOre)}>
-                  <span className="kv-label">Mineral Astral</span>
-                  <span className="kv-val" style={{ color: 'var(--accent-sky)' }}>{floraStats.astral}</span>
-                </button>
-              </div>
-            </div>
           </>
         )}
 
@@ -482,7 +611,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
           <div className="section-block">
             {kingdomsList.length === 0 ? (
               <p style={{ color: 'var(--ink-secondary)', fontSize: '0.82rem' }}>
-                Aún no se han fundado naciones. Suelta algunos humanos en tierra fértil y espera unos instantes a que enciendan su primera hoguera.
+                Aún no se han fundado naciones. Suelta Humanos, Elfos, Orcos o Enanos en tierra fértil.
               </p>
             ) : (
               kingdomsList.map((k) => {
@@ -516,6 +645,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span className="kingdom-swatch" style={{ backgroundColor: k.color }} />
                         <strong style={{ fontSize: '0.9rem' }}>{k.name}</strong>
+                        <span className="save-badge">{RACE_META[k.race ?? 'human'].name}</span>
                       </div>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.74rem', color: 'var(--ink-secondary)' }}>
                         {k.population} hab · ⚔ {k.soldiers ?? 0}
@@ -550,47 +680,61 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                         <Shield size={12} /> En guerra contra: {warNames.join(', ')}
                       </div>
                     )}
-                    {kingdomsList.length >= 2 && (
-                      <div style={{ display: 'flex', gap: 6, marginTop: 2, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                        <button
-                          className="save-load-btn"
-                          style={{ backgroundColor: 'rgba(239, 100, 76, 0.2)', color: '#ff907d' }}
-                          onClick={() => {
-                            const rival = findNearestRival();
-                            if (rival > 0) {
-                              world.declareWar(k.id, rival);
-                              onForceRefresh();
-                            }
-                          }}
-                        >
-                          <Swords size={11} /> Guerra
-                        </button>
-                        <button
-                          className="save-load-btn"
-                          style={{ backgroundColor: 'rgba(106, 209, 138, 0.18)', color: '#7ee09b' }}
-                          onClick={() => {
-                            const ally = findNearestRival();
-                            if (ally > 0) {
-                              world.makeAlliance(k.id, ally);
-                              onForceRefresh();
-                            }
-                          }}
-                        >
-                          Alianza
-                        </button>
-                        {warIds.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 2, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+                      {kingdomsList.length >= 2 && (
+                        <>
                           <button
                             className="save-load-btn"
+                            style={{ backgroundColor: 'rgba(239, 100, 76, 0.2)', color: '#ff907d' }}
                             onClick={() => {
-                              warIds.forEach((oid) => world.makePeace(k.id, oid));
-                              onForceRefresh();
+                              const rival = findNearestRival();
+                              if (rival > 0) {
+                                world.declareWar(k.id, rival);
+                                onForceRefresh();
+                              }
                             }}
                           >
-                            Paz
+                            <Swords size={11} /> Guerra
                           </button>
-                        )}
-                      </div>
-                    )}
+                          <button
+                            className="save-load-btn"
+                            style={{ backgroundColor: 'rgba(106, 209, 138, 0.18)', color: '#7ee09b' }}
+                            onClick={() => {
+                              const ally = findNearestRival();
+                              if (ally > 0) {
+                                world.makeAlliance(k.id, ally);
+                                onForceRefresh();
+                              }
+                            }}
+                          >
+                            Alianza
+                          </button>
+                        </>
+                      )}
+                      {k.population >= 8 && (
+                        <button
+                          className="save-load-btn"
+                          style={{ backgroundColor: 'rgba(245, 132, 59, 0.18)', color: '#ffb073' }}
+                          onClick={() => {
+                            world.triggerRebellion(k.id);
+                            onForceRefresh();
+                          }}
+                        >
+                          <Flame size={11} /> Rebelión
+                        </button>
+                      )}
+                      {warIds.length > 0 && (
+                        <button
+                          className="save-load-btn"
+                          onClick={() => {
+                            warIds.forEach((oid) => world.makePeace(k.id, oid));
+                            onForceRefresh();
+                          }}
+                        >
+                          Paz
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -602,7 +746,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
           <>
             <div className="kv-grid">
               <div className="kv-box">
-                <span className="kv-label">Población Humana</span>
+                <span className="kv-label">Población Civilizada</span>
                 <span className="kv-val">{stats.humans}</span>
               </div>
               <div className="kv-box">
@@ -613,10 +757,6 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 
             <div className="section-block">
               <span className="section-heading">Frecuencia Genética en la Población</span>
-              <p style={{ fontSize: '0.75rem', color: 'var(--ink-muted)' }}>
-                Los hijos heredan rasgos de sus padres y mutan naturalmente. El frío, los depredadores y las plagas seleccionan a los más aptos.
-              </p>
-
               {HERITABLE_TRAITS.map((tid) => {
                 const meta = TRAITS[tid];
                 const count = stats.traitCounts[tid] ?? 0;
@@ -651,9 +791,9 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   </span>
                 </div>
                 <div className="kv-box">
-                  <span className="kv-label">Infectados</span>
-                  <span className="kv-val" style={{ color: 'var(--accent-ember)' }}>
-                    {stats.traitCounts.infected ?? 0}
+                  <span className="kv-label">Inmortales</span>
+                  <span className="kv-val" style={{ color: '#ffe58f' }}>
+                    {stats.traitCounts.immortal ?? 0}
                   </span>
                 </div>
               </div>
@@ -662,26 +802,29 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
         )}
 
         {mode === 'chronicles' && (
-          <div className="section-block">
-            {world.chronicles.map((ev) => (
-              <div
-                key={ev.id}
-                className="list-item-card"
-                onClick={() => onCenterCamera(ev.x, ev.y, 20)}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="chronicle-year">Año {ev.year}</span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>Ir al lugar →</span>
+          <>
+            {renderHistoryChart()}
+            <div className="section-block">
+              <span className="section-heading">Acontecimientos</span>
+              {world.chronicles.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="list-item-card"
+                  onClick={() => onCenterCamera(ev.x, ev.y, 20)}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="chronicle-year">Año {ev.year}</span>
+                    <span style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>Ir al lugar →</span>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-primary)' }}>{ev.text}</div>
                 </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--ink-primary)' }}>{ev.text}</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
 
         {mode === 'world' && (
           <>
-            {/* Save current game */}
             <div className="section-block">
               <span className="section-heading">Guardar Partida</span>
               <div style={{ display: 'flex', gap: 6 }}>
@@ -732,7 +875,6 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               )}
             </div>
 
-            {/* Saved Slots List */}
             <div className="section-block">
               <span className="section-heading">Partidas Guardadas ({saves.length})</span>
               {saves.length === 0 ? (
@@ -773,11 +915,10 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               )}
             </div>
 
-            {/* Performance: Visible Entities Cap */}
             <div className="section-block">
               <span className="section-heading">Rendimiento — Límite visible en pantalla</span>
               <p style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>
-                Todas las personas siguen viviendo y simulándose, pero solo se dibujan hasta este máximo a la vez (priorizando reyes, favoritos, barcos y batallas).
+                Todas las personas siguen viviendo y simulándose, pero solo se dibujan hasta este máximo a la vez.
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
                 {[
@@ -799,7 +940,6 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               </div>
             </div>
 
-            {/* World Generator: Size, Seed, Random & Presets */}
             <div className="section-block">
               <span className="section-heading">Empezar Partida Nueva</span>
               <button
