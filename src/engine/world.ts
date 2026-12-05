@@ -96,6 +96,7 @@ export interface WorldOptions {
   preset?: MapPreset;
   seed?: number;
   skipGeneration?: boolean;
+  emptyLife?: boolean;
 }
 
 interface HerbivoreCfg {
@@ -188,7 +189,7 @@ export class PlanetWorld {
     }
 
     if (!opts.skipGeneration) {
-      this.generateWorld(opts.preset ?? 'archipelago', opts.seed ?? randomSeed());
+      this.generateWorld(opts.preset ?? 'archipelago', opts.seed ?? randomSeed(), opts.emptyLife ?? false);
     }
   }
 
@@ -198,6 +199,7 @@ export class PlanetWorld {
   }
 
   private get maxKingdoms(): number {
+    if (this.width >= 850) return 28;
     if (this.width >= 600) return 24;
     if (this.width >= 480) return 20;
     if (this.width >= 360) return 16;
@@ -262,7 +264,7 @@ export class PlanetWorld {
   }
 
   // ---------- World generation ----------
-  public generateWorld(preset: MapPreset, seed = randomSeed()) {
+  public generateWorld(preset: MapPreset, seed = randomSeed(), emptyLife = false) {
     this.preset = preset;
     this.seed = seed;
     const elevNoise = new Noise2D(seed);
@@ -347,17 +349,24 @@ export class PlanetWorld {
       }
     }
 
-    const cloudCount = Math.max(5, Math.round(this.size / 2600));
+    const cloudCount = Math.min(40, Math.max(5, Math.round(this.size / 3200)));
     for (let c = 0; c < cloudCount; c++) {
       this.clouds.push(this.createCloud(rand() * this.width, rand() * this.height, undefined, undefined, rand));
     }
 
     this.startFocus = null;
-    if (preset !== 'empty_ocean') {
+    if (preset !== 'empty_ocean' && !emptyLife) {
       this.seedInitialEcosystem(rand);
     }
 
-    this.addChronicle('miracle', 'El mundo de Aethel nació de las aguas primordiales.', this.width / 2, this.height / 2);
+    this.addChronicle(
+      'miracle',
+      emptyLife
+        ? 'Un planeta virgen despertó en silencio, esperando tus primeras criaturas.'
+        : 'El mundo de Aethel nació de las aguas primordiales.',
+      this.width / 2,
+      this.height / 2
+    );
     this.fullRedraw = true;
   }
 
@@ -1129,7 +1138,7 @@ export class PlanetWorld {
     const wx = Math.cos(this.wind.angle) * this.wind.speed;
     const wy = Math.sin(this.wind.angle) * this.wind.speed * 0.6;
 
-    const target = Math.max(5, Math.round(this.size / 2600));
+    const target = Math.min(42, Math.max(5, Math.round(this.size / 3200)));
     if (this.clouds.length < target && Math.random() < 0.02) {
       // Clouds prefer to condense over the ocean (evaporation)
       let px = Math.random() * this.width;

@@ -59,7 +59,7 @@ interface SideDrawerProps {
   onCenterCamera: (x: number, y: number, zoom?: number) => void;
   onSelectActor: (actorId: number, zoomClose?: boolean) => void;
   onToggleFollow: (actorId: number) => void;
-  onGenerateWorld: (preset: MapPreset, sizeId: MapSizeId, seed?: number) => void;
+  onGenerateWorld: (preset: MapPreset, sizeId: MapSizeId, seed?: number, emptyLife?: boolean) => void;
   onSaveNamedSlot: (name: string) => void;
   onLoadSlot: (id: string) => void;
   onDeleteSlot: (id: string) => void;
@@ -117,6 +117,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 }) => {
   const [saveName, setSaveName] = useState('');
   const [seedInput, setSeedInput] = useState(() => String(world.seed));
+  const [startFromZero, setStartFromZero] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const floraStats = useMemo(() => {
@@ -757,7 +758,42 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 
             {/* World Generator: Size, Seed, Random & Presets */}
             <div className="section-block">
-              <span className="section-heading">Nuevo Planeta — Tamaño y Semilla</span>
+              <span className="section-heading">Empezar Partida Nueva</span>
+              <button
+                id="new-900-zero-btn"
+                className="primary-action-btn"
+                onClick={() => {
+                  const s = randomSeed();
+                  setSeedInput(String(s));
+                  onSelectMapSize('colossal');
+                  onGenerateWorld('continents', 'colossal', s, true);
+                }}
+              >
+                <Sparkles size={15} /> Nuevo 900×900 desde 0 (Sin Vida)
+              </button>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: '0.78rem',
+                  color: 'var(--ink-secondary)',
+                  cursor: 'pointer',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--surface-2)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={startFromZero}
+                  onChange={(e) => setStartFromZero(e.target.checked)}
+                />
+                <span>Empezar desde 0 (sin personas ni animales)</span>
+              </label>
+
+              <span className="section-heading" style={{ marginTop: 4 }}>Tamaño del Planeta</span>
               <div className="size-pills">
                 {(Object.keys(MAP_SIZES) as MapSizeId[]).map((sid) => {
                   const cfg = MAP_SIZES[sid];
@@ -795,16 +831,16 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 
               <button
                 id="random-world-btn"
-                className="primary-action-btn"
+                className="secondary-action-btn"
                 onClick={() => {
                   const nonEmpty = MAP_PRESETS.filter((p) => p.id !== 'empty_ocean');
                   const pick = nonEmpty[Math.floor(Math.random() * nonEmpty.length)].id;
                   const s = randomSeed();
                   setSeedInput(String(s));
-                  onGenerateWorld(pick, selectedMapSize, s);
+                  onGenerateWorld(pick, selectedMapSize, s, startFromZero);
                 }}
               >
-                <Dices size={15} /> Generar Planeta 100% Aleatorio
+                <Dices size={15} /> Generar Planeta Aleatorio
               </button>
 
               <div className="preset-grid">
@@ -816,7 +852,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       const s = parsedSeed();
                       const nextS = s === world.seed ? randomSeed() : s;
                       setSeedInput(String(nextS));
-                      onGenerateWorld(p.id, selectedMapSize, nextS);
+                      onGenerateWorld(p.id, selectedMapSize, nextS, startFromZero);
                     }}
                   >
                     <div>

@@ -342,7 +342,7 @@ export const MAP_PRESETS: Array<{ id: MapPreset; name: string; desc: string }> =
   { id: 'empty_ocean', name: 'Océano en Blanco', desc: 'Lienzo marino puro para esculpir desde cero.' },
 ];
 
-export type MapSizeId = 'small' | 'medium' | 'large' | 'huge' | 'titanic';
+export type MapSizeId = 'small' | 'medium' | 'large' | 'huge' | 'titanic' | 'colossal';
 
 export const MAP_SIZES: Record<MapSizeId, { label: string; width: number; height: number }> = {
   small: { label: 'Pequeño', width: 160, height: 100 },
@@ -350,6 +350,7 @@ export const MAP_SIZES: Record<MapSizeId, { label: string; width: number; height
   large: { label: 'Grande', width: 384, height: 240 },
   huge: { label: 'Continental', width: 512, height: 320 },
   titanic: { label: 'Mundial', width: 640, height: 400 },
+  colossal: { label: 'Colosal', width: 900, height: 900 },
 };
 
 export interface WorldSnapshotStats {

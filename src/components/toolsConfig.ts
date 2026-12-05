@@ -51,8 +51,8 @@ export const GOD_TOOLS: ToolDef[] = [
   {
     id: 'inspect',
     category: 'inspect',
-    label: 'Inspeccionar',
-    desc: 'Haz clic en cualquier humano, animal o criatura para ver su ADN, historia y seguirlo de cerca.',
+    label: 'Mover / Ver',
+    desc: 'Arrastra para moverte por el mapa o haz clic en cualquier humano/animal para inspeccionarlo. (También puedes moverte con Shift+arrastrar, clic derecho o WASD).',
     icon: MousePointerClick,
     continuous: false,
   },

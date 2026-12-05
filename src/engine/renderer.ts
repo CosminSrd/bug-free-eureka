@@ -76,6 +76,7 @@ interface CloudSprite {
 const CLOUD_RES = 10; // sprite pixels per tile
 
 export class PlanetRenderer {
+  private readonly tilePx: number;
   private groundCanvas: HTMLCanvasElement;
   private groundCtx: CanvasRenderingContext2D;
   private groundImg: ImageData;
@@ -88,8 +89,9 @@ export class PlanetRenderer {
   private frame = 0;
 
   constructor(world: PlanetWorld) {
-    const W = world.width * TILE_PX;
-    const H = world.height * TILE_PX;
+    this.tilePx = world.width > 680 ? 3 : world.width > 450 ? 4 : TILE_PX;
+    const W = world.width * this.tilePx;
+    const H = world.height * this.tilePx;
     [this.groundCanvas, this.groundCtx] = makeCanvas(W, H);
     [this.floraCanvas, this.floraCtx] = makeCanvas(W, H);
     this.groundCtx.imageSmoothingEnabled = false;
@@ -103,9 +105,10 @@ export class PlanetRenderer {
 
   // ---------------- Terrain cache ----------------
   private writeGroundTile(world: PlanetWorld, tx: number, ty: number, showBorders: boolean) {
+    const tp = this.tilePx;
     const w = world.width;
     const h = world.height;
-    const outW = w * TILE_PX;
+    const outW = w * tp;
     const data = this.groundImg.data;
     const i = ty * w + tx;
     const t = world.terrain[i];
@@ -140,13 +143,13 @@ export class PlanetRenderer {
 
     const ht = hash2(tx, ty);
     const hasFlower = (t === Terrain.Grass && ht % 5 === 0) || (t === Terrain.Savanna && ht % 13 === 0);
-    const flowerX = (ht >>> 4) % 5;
-    const flowerY = (ht >>> 8) % 5;
+    const flowerX = (ht >>> 4) % tp;
+    const flowerY = (ht >>> 8) % tp;
     const flowerColor = FLOWER_COLORS[(ht >>> 12) % FLOWER_COLORS.length];
 
-    for (let py = 0; py < TILE_PX; py++) {
-      for (let px = 0; px < TILE_PX; px++) {
-        const noise = (hash2(tx * TILE_PX + px, ty * TILE_PX + py) % 13) - 6;
+    for (let py = 0; py < tp; py++) {
+      for (let px = 0; px < tp; px++) {
+        const noise = (hash2(tx * tp + px, ty * tp + py) % 13) - 6;
         let r = base[0] + shade + noise;
         let g = base[1] + shade + noise;
         let b = base[2] + shade + noise;
@@ -195,9 +198,9 @@ export class PlanetRenderer {
         if (kingdom) {
           const isEdgePx =
             (borderTop && py === 0) ||
-            (borderBot && py === TILE_PX - 1) ||
+            (borderBot && py === tp - 1) ||
             (borderLeft && px === 0) ||
-            (borderRight && px === TILE_PX - 1);
+            (borderRight && px === tp - 1);
           if (isEdgePx) {
             r = r * 0.2 + kingdom.rgb[0] * 0.8;
             g = g * 0.2 + kingdom.rgb[1] * 0.8;
@@ -209,7 +212,7 @@ export class PlanetRenderer {
           }
         }
 
-        const p = ((ty * TILE_PX + py) * outW + (tx * TILE_PX + px)) * 4;
+        const p = ((ty * tp + py) * outW + (tx * tp + px)) * 4;
         data[p] = r < 0 ? 0 : r > 255 ? 255 : r;
         data[p + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
         data[p + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
@@ -218,17 +221,19 @@ export class PlanetRenderer {
     }
   }
 
-  /** Small 6x6 resource sprites baked into the overview (flora) cache. */
+  /** Small overview resource sprites baked into the flora cache. */
   private drawSmallResource(world: PlanetWorld, tx: number, ty: number) {
     const i = ty * world.width + tx;
     const res = world.resources[i];
     if (res === ResourceType.None) return;
     const ctx = this.floraCtx;
-    const sx = tx * TILE_PX;
-    const sy = ty * TILE_PX;
+    const tp = this.tilePx;
+    const s = tp / 6;
+    const sx = tx * tp;
+    const sy = ty * tp;
     const f = (x: number, y: number, w: number, h: number, c: string) => {
       ctx.fillStyle = c;
-      ctx.fillRect(sx + x, sy + y, w, h);
+      ctx.fillRect(sx + x * s, sy + y * s, Math.max(1, w * s), Math.max(1, h * s));
     };
 
     if (res === ResourceType.Tree) {
@@ -300,6 +305,7 @@ export class PlanetRenderer {
       return;
     }
     if (list.length === 0) return;
+    const tp = this.tilePx;
     const w = world.width;
     for (let k = 0; k < list.length; k++) {
       const i = list[k];
@@ -307,15 +313,15 @@ export class PlanetRenderer {
       const tx = i % w;
       const ty = (i - tx) / w;
       this.writeGroundTile(world, tx, ty, showBorders);
-      this.groundCtx.putImageData(this.groundImg, 0, 0, tx * TILE_PX, ty * TILE_PX, TILE_PX, TILE_PX);
+      this.groundCtx.putImageData(this.groundImg, 0, 0, tx * tp, ty * tp, tp, tp);
     }
     for (let k = 0; k < list.length; k++) {
       const i = list[k];
       const tx = i % w;
       const ty = (i - tx) / w;
-      const sx = tx * TILE_PX;
-      const sy = ty * TILE_PX;
-      this.floraCtx.drawImage(this.groundCanvas, sx, sy, TILE_PX, TILE_PX, sx, sy, TILE_PX, TILE_PX);
+      const sx = tx * tp;
+      const sy = ty * tp;
+      this.floraCtx.drawImage(this.groundCanvas, sx, sy, tp, tp, sx, sy, tp, tp);
       this.drawSmallResource(world, tx, ty);
     }
     list.length = 0;
@@ -408,10 +414,11 @@ export class PlanetRenderer {
     const detail = z >= DETAIL_ZOOM;
 
     if (tx1 >= tx0 && ty1 >= ty0) {
+      const tp = this.tilePx;
       const src = detail ? this.groundCanvas : this.floraCanvas;
       const cols = tx1 - tx0 + 1;
       const rows = ty1 - ty0 + 1;
-      ctx.drawImage(src, tx0 * TILE_PX, ty0 * TILE_PX, cols * TILE_PX, rows * TILE_PX, offX + tx0 * z, offY + ty0 * z, cols * z, rows * z);
+      ctx.drawImage(src, tx0 * tp, ty0 * tp, cols * tp, rows * tp, offX + tx0 * z, offY + ty0 * z, cols * z, rows * z);
 
       // Fire & lava shimmer
       const w = world.width;

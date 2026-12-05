@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   Save,
+  Sparkles,
   Volume2,
   VolumeX,
   ZoomIn,
@@ -49,7 +50,7 @@ import type {
 import { PlanetWorld, randomSeed } from './engine/world';
 
 const BRUSH_SIZES = [1, 2, 4, 7];
-const MIN_ZOOM = 1.4;
+const MIN_ZOOM = 0.65;
 const MAX_ZOOM = 64;
 const MINIMAP_W = 192;
 const MINIMAP_H = 120;
@@ -75,8 +76,8 @@ export default function App() {
   });
 
   const [simSpeed, setSimSpeed] = useState<number>(1);
-  const [activeCategory, setActiveCategory] = useState<ToolCategory>('life');
-  const [activeTool, setActiveTool] = useState<GodToolId>('spawn_human');
+  const [activeCategory, setActiveCategory] = useState<ToolCategory>('inspect');
+  const [activeTool, setActiveTool] = useState<GodToolId>('inspect');
   const [brushRadius, setBrushRadius] = useState<number>(2);
   const [drawerMode, setDrawerMode] = useState<DrawerMode>(null);
   const [selectedActorId, setSelectedActorId] = useState<number | null>(null);
@@ -88,11 +89,12 @@ export default function App() {
   const [saves, setSaves] = useState<SaveMeta[]>([]);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [zoomDisplay, setZoomDisplay] = useState<number>(Math.round(camRef.current.zoom));
-  const [hoverInfo, setHoverInfo] = useState<string>('');
+  const [isGrabbing, setIsGrabbing] = useState<boolean>(false);
   const [, setUiTick] = useState<number>(0);
 
   const [stats, setStats] = useState<WorldSnapshotStats>(() => worldRef.current!.getSnapshotStats());
 
+  const hoverReadoutRef = useRef<HTMLDivElement | null>(null);
   const simSpeedRef = useRef(simSpeed);
   simSpeedRef.current = simSpeed;
   const activeToolRef = useRef(activeTool);
@@ -110,13 +112,15 @@ export default function App() {
 
   const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
   const minimapDragRef = useRef(false);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const pointerStateRef = useRef({
     isDown: false,
     isPanning: false,
     startX: 0,
     startY: 0,
-    camStartX: 0,
-    camStartY: 0,
+    lastX: 0,
+    lastY: 0,
     moved: false,
     lastSpawnMs: 0,
   });
@@ -145,8 +149,8 @@ export default function App() {
   const clampCamera = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
-    camRef.current.x = Math.max(-20, Math.min(w.width + 20, camRef.current.x));
-    camRef.current.y = Math.max(-20, Math.min(w.height + 20, camRef.current.y));
+    camRef.current.x = Math.max(0, Math.min(w.width, camRef.current.x));
+    camRef.current.y = Math.max(0, Math.min(w.height, camRef.current.y));
   }, []);
 
   const setZoom = useCallback((nextZoom: number) => {
@@ -235,9 +239,10 @@ export default function App() {
           canvas.height = window.innerHeight;
         }
 
-        // Keyboard camera pan
+        // Smooth keyboard camera pan (WASD / Arrows, Shift = 2x faster)
         const keys = keysRef.current;
-        const panStep = 10 / camRef.current.zoom;
+        const speedMul = keys.has('shift') ? 2.2 : 1;
+        const panStep = (15 * speedMul) / camRef.current.zoom;
         let panned = false;
         if (keys.has('w') || keys.has('arrowup')) {
           camRef.current.y -= panStep;
@@ -257,7 +262,7 @@ export default function App() {
         }
         if (panned) {
           clampCamera();
-          setFollowActorId(null);
+          if (followActorRef.current !== null) setFollowActorId(null);
         }
 
         // Simulation steps
@@ -332,13 +337,40 @@ export default function App() {
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key.toLowerCase());
     };
+    const onBlur = () => {
+      keysRef.current.clear();
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [fitMapToScreen, handleQuickSave, setZoom]);
+
+  // Non-passive smooth wheel zoom (works smoothly on both mouse wheels and trackpads)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const before = screenToWorld(e.clientX, e.clientY);
+      // Normalize delta across mouse wheel and trackpad
+      const rawDelta = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
+      const factor = Math.max(0.76, Math.min(1.32, Math.exp(-rawDelta * 0.002)));
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom * factor));
+      camRef.current.zoom = nextZoom;
+      const after = screenToWorld(e.clientX, e.clientY);
+      camRef.current.x += before.wx - after.wx;
+      camRef.current.y += before.wy - after.wy;
+      clampCamera();
+      setZoomDisplay(Math.round(nextZoom));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [clampCamera, screenToWorld]);
 
   const tryInspectAt = (wx: number, wy: number) => {
     const world = worldRef.current!;
@@ -362,16 +394,39 @@ export default function App() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two-finger touch -> enter pinch-zoom + two-finger pan
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      pinchStateRef.current = {
+        dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2,
+      };
+      pointerStateRef.current.isPanning = true;
+      pointerStateRef.current.moved = true;
+      return;
+    }
+
     const p = pointerStateRef.current;
     p.isDown = true;
     p.startX = e.clientX;
     p.startY = e.clientY;
-    p.camStartX = camRef.current.x;
-    p.camStartY = camRef.current.y;
+    p.lastX = e.clientX;
+    p.lastY = e.clientY;
     p.moved = false;
 
-    if (e.button === 1 || e.button === 2 || activeTool === 'inspect') {
+    const shouldPan =
+      e.button === 1 ||
+      e.button === 2 ||
+      e.shiftKey ||
+      e.altKey ||
+      activeTool === 'inspect';
+
+    if (shouldPan) {
       p.isPanning = true;
+      setIsGrabbing(true);
       return;
     }
 
@@ -383,45 +438,94 @@ export default function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Update multi-touch pointer position
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Handle two-finger pinch-to-zoom & pan
+    if (activePointersRef.current.size === 2 && pinchStateRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+
+      const prev = pinchStateRef.current;
+      const panDx = midX - prev.midX;
+      const panDy = midY - prev.midY;
+      camRef.current.x -= panDx / camRef.current.zoom;
+      camRef.current.y -= panDy / camRef.current.zoom;
+
+      if (prev.dist > 10 && dist > 10) {
+        const before = screenToWorld(midX, midY);
+        const factor = dist / prev.dist;
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom * factor));
+        camRef.current.zoom = nextZoom;
+        const after = screenToWorld(midX, midY);
+        camRef.current.x += before.wx - after.wx;
+        camRef.current.y += before.wy - after.wy;
+        setZoomDisplay(Math.round(nextZoom));
+      }
+
+      clampCamera();
+      if (followActorRef.current !== null) setFollowActorId(null);
+      pinchStateRef.current = { dist, midX, midY };
+      return;
+    }
+
+    const p = pointerStateRef.current;
+
+    // Fast path when panning: incremental delta, zero React re-renders!
+    if (p.isDown && p.isPanning) {
+      const stepX = e.clientX - p.lastX;
+      const stepY = e.clientY - p.lastY;
+      p.lastX = e.clientX;
+      p.lastY = e.clientY;
+      if (!p.moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 4) {
+        p.moved = true;
+      }
+      if (followActorRef.current !== null) setFollowActorId(null);
+      camRef.current.x -= stepX / camRef.current.zoom;
+      camRef.current.y -= stepY / camRef.current.zoom;
+      clampCamera();
+      return;
+    }
+
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
     const world = worldRef.current!;
     const tx = Math.floor(wx);
     const ty = Math.floor(wy);
+
+    // Update hover readout directly on DOM (zero React re-renders!)
     if (world.inBounds(tx, ty)) {
       hoverTileRef.current = { x: tx, y: ty };
-      const idx = world.idx(tx, ty);
-      const t = world.terrain[idx];
-      const res = world.resources[idx];
-      let label = TERRAIN_NAMES[t] ?? '';
-      if (res === ResourceType.Tree) {
-        label += ` · ${TREE_KIND_NAMES[treeKindForTerrain(t)]}`;
-      } else if (res !== ResourceType.None) {
-        label += ` · ${RESOURCE_NAMES[res]}`;
+      if (hoverReadoutRef.current) {
+        const idx = world.idx(tx, ty);
+        const t = world.terrain[idx];
+        const res = world.resources[idx];
+        let label = TERRAIN_NAMES[t] ?? '';
+        if (res === ResourceType.Tree) {
+          label += ` · ${TREE_KIND_NAMES[treeKindForTerrain(t)]}`;
+        } else if (res !== ResourceType.None) {
+          label += ` · ${RESOURCE_NAMES[res]}`;
+        }
+        const kid = world.territory[idx];
+        if (kid > 0) {
+          const k = world.kingdoms.get(kid);
+          if (k) label += ` (${k.name})`;
+        }
+        hoverReadoutRef.current.textContent = label;
+        hoverReadoutRef.current.style.opacity = '1';
       }
-      const kid = world.territory[idx];
-      if (kid > 0) {
-        const k = world.kingdoms.get(kid);
-        if (k) label += ` (${k.name})`;
-      }
-      setHoverInfo(label);
     } else {
       hoverTileRef.current = null;
-      setHoverInfo('');
+      if (hoverReadoutRef.current) hoverReadoutRef.current.style.opacity = '0';
     }
 
-    const p = pointerStateRef.current;
     if (!p.isDown) return;
 
-    const dx = e.clientX - p.startX;
-    const dy = e.clientY - p.startY;
-    if (Math.hypot(dx, dy) > 4) p.moved = true;
-
-    if (p.isPanning) {
-      setFollowActorId(null);
-      camRef.current.x = p.camStartX - dx / camRef.current.zoom;
-      camRef.current.y = p.camStartY - dy / camRef.current.zoom;
-      clampCamera();
-      return;
+    if (!p.moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 4) {
+      p.moved = true;
     }
 
     const toolDef = GOD_TOOLS.find((t) => t.id === activeTool);
@@ -443,25 +547,21 @@ export default function App() {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStateRef.current = null;
+    }
+
     const p = pointerStateRef.current;
     if (p.isDown && !p.moved && (activeTool === 'inspect' || e.button === 2)) {
       const { wx, wy } = screenToWorld(e.clientX, e.clientY);
       tryInspectAt(wx, wy);
     }
-    p.isDown = false;
-    p.isPanning = false;
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const before = screenToWorld(e.clientX, e.clientY);
-    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom * factor));
-    camRef.current.zoom = nextZoom;
-    const after = screenToWorld(e.clientX, e.clientY);
-    camRef.current.x += before.wx - after.wx;
-    camRef.current.y += before.wy - after.wy;
-    clampCamera();
-    setZoomDisplay(Math.round(nextZoom));
+    if (activePointersRef.current.size === 0) {
+      p.isDown = false;
+      p.isPanning = false;
+      setIsGrabbing(false);
+    }
   };
 
   const panFromMinimap = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -473,7 +573,8 @@ export default function App() {
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     camRef.current.x = nx * world.width;
     camRef.current.y = ny * world.height;
-    setFollowActorId(null);
+    clampCamera();
+    if (followActorRef.current !== null) setFollowActorId(null);
   };
 
   const currentToolDef = GOD_TOOLS.find((t) => t.id === activeTool)!;
@@ -485,6 +586,7 @@ export default function App() {
   };
 
   const isDetailZoom = zoomDisplay >= DETAIL_ZOOM;
+  const canvasCursor = isGrabbing ? 'grabbing' : activeTool === 'inspect' ? 'grab' : 'crosshair';
 
   return (
     <main className="world-shell">
@@ -492,11 +594,12 @@ export default function App() {
         ref={canvasRef}
         id="planet-canvas"
         className="world-canvas"
+        style={{ cursor: canvasCursor }}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
+        onPointerCancel={handlePointerUp}
       />
 
       {/* Top HUD Bar */}
@@ -595,6 +698,27 @@ export default function App() {
             <Globe size={15} />
             <span>Mundo</span>
           </button>
+          <button
+            id="quick-new-zero-btn"
+            className="icon-btn"
+            onClick={() => {
+              const cfg = MAP_SIZES.colossal;
+              setSelectedMapSize('colossal');
+              const next = new PlanetWorld({
+                width: cfg.width,
+                height: cfg.height,
+                preset: 'continents',
+                seed: randomSeed(),
+                emptyLife: true,
+              });
+              replaceWorld(next);
+              showToast('Planeta 900×900 virgen listo desde 0 (sin personas ni animales).');
+            }}
+            title="Crear al instante un planeta gigante 900×900 vacío (sin personas ni animales)"
+          >
+            <Sparkles size={15} />
+            <span>Desde 0</span>
+          </button>
 
           <div className="hud-divider" />
 
@@ -679,16 +803,21 @@ export default function App() {
           }
         }}
         onToggleFollow={(id) => setFollowActorId((prev) => (prev === id ? null : id))}
-        onGenerateWorld={(preset: MapPreset, sizeId: MapSizeId, seed?: number) => {
+        onGenerateWorld={(preset: MapPreset, sizeId: MapSizeId, seed?: number, emptyLife?: boolean) => {
           const cfg = MAP_SIZES[sizeId];
           const next = new PlanetWorld({
             width: cfg.width,
             height: cfg.height,
             preset,
             seed: seed ?? randomSeed(),
+            emptyLife: Boolean(emptyLife),
           });
           replaceWorld(next);
-          showToast(`Nuevo planeta ${cfg.label} generado.`);
+          showToast(
+            emptyLife
+              ? `Planeta ${cfg.label} (${cfg.width}×${cfg.height}) listo desde 0.`
+              : `Nuevo planeta ${cfg.label} (${cfg.width}×${cfg.height}) generado.`
+          );
         }}
         onSaveNamedSlot={async (name) => {
           const w = worldRef.current!;
@@ -737,7 +866,11 @@ export default function App() {
 
       {/* Bottom-Left Minimap + Zoom Controls + Tile Hover Readout */}
       <div className="minimap-cluster">
-        {hoverInfo && <div className="hover-readout hud-panel">{hoverInfo}</div>}
+        <div
+          ref={hoverReadoutRef}
+          className="hover-readout hud-panel"
+          style={{ opacity: 0, transition: 'opacity 0.12s ease' }}
+        />
         <div className="minimap-panel hud-panel">
           <canvas
             ref={minimapRef}
