@@ -64,6 +64,7 @@ export interface RenderOptions {
   brushRadius: number;
   showKingdomBorders: boolean;
   showClouds: boolean;
+  maxVisibleActors: number;
 }
 
 interface CloudSprite {
@@ -82,11 +83,16 @@ export class PlanetRenderer {
   private groundImg: ImageData;
   private floraCanvas: HTMLCanvasElement;
   private floraCtx: CanvasRenderingContext2D;
+  private minimapCache: HTMLCanvasElement;
+  private minimapCacheCtx: CanvasRenderingContext2D;
+  private minimapDirty = true;
   private bordersShown: boolean | null = null;
   private cloudSprites = new Map<number, CloudSprite>();
   private rowActors: Actor[][] = [];
   private rowBuildings: Building[][] = [];
   private frame = 0;
+  public lastDrawnActors = 0;
+  public lastInViewActors = 0;
 
   constructor(world: PlanetWorld) {
     this.tilePx = world.width > 680 ? 3 : world.width > 450 ? 4 : TILE_PX;
@@ -94,8 +100,10 @@ export class PlanetRenderer {
     const H = world.height * this.tilePx;
     [this.groundCanvas, this.groundCtx] = makeCanvas(W, H);
     [this.floraCanvas, this.floraCtx] = makeCanvas(W, H);
+    [this.minimapCache, this.minimapCacheCtx] = makeCanvas(192, 120);
     this.groundCtx.imageSmoothingEnabled = false;
     this.floraCtx.imageSmoothingEnabled = false;
+    this.minimapCacheCtx.imageSmoothingEnabled = true;
     this.groundImg = this.groundCtx.createImageData(W, H);
     for (let r = 0; r < world.height; r++) {
       this.rowActors.push([]);
@@ -420,11 +428,13 @@ export class PlanetRenderer {
       const rows = ty1 - ty0 + 1;
       ctx.drawImage(src, tx0 * tp, ty0 * tp, cols * tp, rows * tp, offX + tx0 * z, offY + ty0 * z, cols * z, rows * z);
 
-      // Fire & lava shimmer
+      // Fire & lava shimmer — O(k) over activeHazards instead of scanning 810k tiles!
       const w = world.width;
-      for (let ty = ty0; ty <= ty1; ty++) {
-        for (let tx = tx0; tx <= tx1; tx++) {
-          const i = ty * w + tx;
+      if (world.activeHazards.size > 0) {
+        for (const i of world.activeHazards) {
+          const tx = i % w;
+          const ty = (i - tx) / w;
+          if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) continue;
           const bx = offX + tx * z;
           const by = offY + ty * z;
           if (world.fireTimer[i] > 0) {
@@ -442,16 +452,66 @@ export class PlanetRenderer {
         }
       }
 
-      // Bucket entities by row for correct depth ordering
+      // Bucket entities by row with deterministic screen-space actor budget for 60 FPS!
       for (let r = ty0; r <= ty1; r++) {
         this.rowActors[r].length = 0;
         this.rowBuildings[r].length = 0;
       }
-      for (const a of world.actors) {
+
+      const priority: Actor[] = [];
+      const regular: Actor[] = [];
+      for (let k = 0; k < world.actors.length; k++) {
+        const a = world.actors[k];
         if (a.x < tx0 - 2 || a.x > tx1 + 2 || a.y < ty0 - 1 || a.y > ty1 + 3) continue;
+        if (
+          a.id === opts.selectedActorId ||
+          a.isFavorite ||
+          a.role === 'king' ||
+          a.species === 'dragon' ||
+          a.onBoat ||
+          a.task === 'fighting'
+        ) {
+          priority.push(a);
+        } else {
+          regular.push(a);
+        }
+      }
+
+      const totalInView = priority.length + regular.length;
+      this.lastInViewActors = totalInView;
+      const cap = opts.maxVisibleActors > 0 ? opts.maxVisibleActors : Infinity;
+
+      let drawn = 0;
+      for (let k = 0; k < priority.length; k++) {
+        const a = priority[k];
         const r = Math.max(ty0, Math.min(ty1, Math.floor(a.y)));
         this.rowActors[r].push(a);
+        drawn++;
       }
+
+      const remaining = Math.max(0, cap - drawn);
+      if (regular.length <= remaining) {
+        for (let k = 0; k < regular.length; k++) {
+          const a = regular[k];
+          const r = Math.max(ty0, Math.min(ty1, Math.floor(a.y)));
+          this.rowActors[r].push(a);
+          drawn++;
+        }
+      } else if (remaining > 0) {
+        // Deterministic hash-bucket sampling by actor.id so actors never flicker between frames!
+        const keepRatio = remaining / regular.length;
+        const threshold = Math.floor(keepRatio * 1000);
+        for (let k = 0; k < regular.length && drawn < cap; k++) {
+          const a = regular[k];
+          if (((a.id * 2654435761) >>> 0) % 1000 < threshold) {
+            const r = Math.max(ty0, Math.min(ty1, Math.floor(a.y)));
+            this.rowActors[r].push(a);
+            drawn++;
+          }
+        }
+      }
+      this.lastDrawnActors = drawn;
+
       for (const b of world.buildings) {
         if (b.tx < tx0 - 2 || b.tx > tx1 + 2 || b.ty < ty0 || b.ty > ty1 + 2) continue;
         const r = Math.max(ty0, Math.min(ty1, b.ty));
@@ -1249,9 +1309,18 @@ export class PlanetRenderer {
     viewW: number,
     viewH: number
   ) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.clearRect(0, 0, mw, mh);
-    ctx.drawImage(this.floraCanvas, 0, 0, mw, mh);
+    if (this.minimapDirty || this.frame % 90 === 0) {
+      if (this.minimapCache.width !== mw || this.minimapCache.height !== mh) {
+        this.minimapCache.width = mw;
+        this.minimapCache.height = mh;
+      }
+      this.minimapCacheCtx.clearRect(0, 0, mw, mh);
+      this.minimapCacheCtx.drawImage(this.floraCanvas, 0, 0, mw, mh);
+      this.minimapDirty = false;
+    }
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.minimapCache, 0, 0, mw, mh);
     const sx = mw / world.width;
     const sy = mh / world.height;
 

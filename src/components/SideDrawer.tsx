@@ -55,6 +55,8 @@ interface SideDrawerProps {
   saves: SaveMeta[];
   selectedMapSize: MapSizeId;
   onSelectMapSize: (size: MapSizeId) => void;
+  maxVisibleActors: number;
+  onChangeMaxVisibleActors: (cap: number) => void;
   onClose: () => void;
   onCenterCamera: (x: number, y: number, zoom?: number) => void;
   onSelectActor: (actorId: number, zoomClose?: boolean) => void;
@@ -102,6 +104,8 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   saves,
   selectedMapSize,
   onSelectMapSize,
+  maxVisibleActors,
+  onChangeMaxVisibleActors,
   onClose,
   onCenterCamera,
   onSelectActor,
@@ -767,6 +771,32 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Performance: Visible Entities Cap */}
+            <div className="section-block">
+              <span className="section-heading">Rendimiento — Límite visible en pantalla</span>
+              <p style={{ fontSize: '0.72rem', color: 'var(--ink-muted)' }}>
+                Todas las personas siguen viviendo y simulándose, pero solo se dibujan hasta este máximo a la vez (priorizando reyes, favoritos, barcos y batallas).
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {[
+                  { val: 120, label: '120' },
+                  { val: 250, label: '250' },
+                  { val: 500, label: '500' },
+                  { val: 0, label: 'Todo' },
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    id={`vis-cap-${opt.val}`}
+                    className={`size-pill ${maxVisibleActors === opt.val ? 'is-active' : ''}`}
+                    style={{ alignItems: 'center', padding: '6px 4px' }}
+                    onClick={() => onChangeMaxVisibleActors(opt.val)}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* World Generator: Size, Seed, Random & Presets */}

@@ -137,6 +137,7 @@ export class PlanetWorld {
   public fullRedraw = true;
   public dirtyFlags: Uint8Array;
   public dirtyList: number[] = [];
+  public activeHazards: Set<number> = new Set();
 
   public actors: Actor[] = [];
   public buildings: Building[] = [];
@@ -285,6 +286,7 @@ export class PlanetWorld {
     this.countSpecies();
     this.fireTimer.fill(0);
     this.lavaHeat.fill(0);
+    this.activeHazards.clear();
     this.territory.fill(0);
     this.resources.fill(ResourceType.None);
     this.resourceAmount.fill(0);
@@ -341,6 +343,7 @@ export class PlanetWorld {
         if (preset === 'volcanic' && edgeDist < 0.09) {
           this.terrain[i] = Terrain.Lava;
           this.lavaHeat[i] = 250;
+          this.activeHazards.add(i);
           continue;
         }
 
@@ -804,9 +807,11 @@ export class PlanetWorld {
             this.terrain[i] = Terrain.Lava;
             this.lavaHeat[i] = 180;
             this.resources[i] = ResourceType.None;
+            this.activeHazards.add(i);
           } else {
             this.terrain[i] = Terrain.Ash;
             this.fireTimer[i] = 45;
+            this.activeHazards.add(i);
             if (Math.random() < 0.24) {
               this.resources[i] = ResourceType.AstralOre;
               this.resourceAmount[i] = 6;
@@ -936,7 +941,10 @@ export class PlanetWorld {
             break;
           }
           case 'fire': {
-            if (this.isLand(this.terrain[i])) this.fireTimer[i] = 55 + Math.floor(Math.random() * 35);
+            if (this.isLand(this.terrain[i])) {
+              this.fireTimer[i] = 55 + Math.floor(Math.random() * 35);
+              this.activeHazards.add(i);
+            }
             break;
           }
           case 'lava': {
@@ -944,6 +952,7 @@ export class PlanetWorld {
             this.lavaHeat[i] = 220;
             this.resources[i] = ResourceType.None;
             this.territory[i] = 0;
+            this.activeHazards.add(i);
             break;
           }
         }
@@ -967,7 +976,9 @@ export class PlanetWorld {
           const tx = cx + dx;
           const ty = cy + dy;
           if (this.inBounds(tx, ty) && Math.random() < 0.45 && this.isWalkableLand(tx, ty)) {
-            this.fireTimer[this.idx(tx, ty)] = 40;
+            const hi = this.idx(tx, ty);
+            this.fireTimer[hi] = 40;
+            this.activeHazards.add(hi);
           }
         }
       }
@@ -1050,18 +1061,23 @@ export class PlanetWorld {
   }
 
   private updateEnvironmentCells() {
-    if (this.tickCount % 4 === 0) {
+    if (this.tickCount % 4 === 0 && this.activeHazards.size > 0) {
       const w = this.width;
-      for (let i = 0; i < this.size; i++) {
+      const snapshot = Array.from(this.activeHazards);
+      for (let k = 0; k < snapshot.length; k++) {
+        const i = snapshot[k];
         const fire = this.fireTimer[i];
         const isLava = this.terrain[i] === Terrain.Lava;
-        if (fire === 0 && !isLava) continue;
+        if (fire === 0 && !isLava) {
+          this.activeHazards.delete(i);
+          continue;
+        }
         const x = i % w;
         const y = (i - x) / w;
 
         if (fire > 0) {
           this.fireTimer[i]--;
-          if (Math.random() < 0.08 && this.particles.length < 500) {
+          if (Math.random() < 0.08 && this.particles.length < 400) {
             this.particles.push({
               x: x + 0.5,
               y: y + 0.5,
@@ -1079,7 +1095,7 @@ export class PlanetWorld {
             this.resourceAmount[i] = 0;
             this.markTile(x, y);
           }
-          if (Math.random() < 0.14) {
+          if (Math.random() < 0.14 && this.activeHazards.size < 4000) {
             const nx = x + (Math.floor(Math.random() * 3) - 1);
             const ny = y + (Math.floor(Math.random() * 3) - 1);
             if (this.inBounds(nx, ny)) {
@@ -1093,6 +1109,7 @@ export class PlanetWorld {
                   nt === Terrain.FarmField)
               ) {
                 this.fireTimer[ni] = 45;
+                this.activeHazards.add(ni);
               }
             }
           }
@@ -1102,6 +1119,7 @@ export class PlanetWorld {
               this.terrain[i] = Terrain.Ash;
               this.markTile(x, y);
             }
+            if (!isLava) this.activeHazards.delete(i);
           }
         }
 
@@ -1120,18 +1138,23 @@ export class PlanetWorld {
               this.resources[i] = ResourceType.Iron;
               this.resourceAmount[i] = 5;
             }
+            if (this.fireTimer[i] === 0) this.activeHazards.delete(i);
             this.markTile(x, y);
-          } else if (Math.random() < 0.04) {
+          } else if (Math.random() < 0.04 && this.activeHazards.size < 4000) {
             const nx = x + (Math.floor(Math.random() * 3) - 1);
             const ny = y + (Math.floor(Math.random() * 3) - 1);
-            if (this.isWalkableLand(nx, ny)) this.fireTimer[this.idx(nx, ny)] = 40;
+            if (this.isWalkableLand(nx, ny)) {
+              const ni = this.idx(nx, ny);
+              this.fireTimer[ni] = 40;
+              this.activeHazards.add(ni);
+            }
           }
         }
       }
     }
 
-    // Natural ecological regrowth
-    const samples = Math.max(45, Math.round(this.size / 450));
+    // Natural ecological regrowth (bounded sample count so 900x900 stays fast)
+    const samples = Math.min(260, Math.max(45, Math.round(this.size / 600)));
     for (let s = 0; s < samples; s++) {
       const i = Math.floor(Math.random() * this.size);
       const t = this.terrain[i];
@@ -1633,7 +1656,7 @@ export class PlanetWorld {
 
   // ---------- Actor behaviour ----------
   private updateActors() {
-    const af = this.areaFactor;
+    const af = Math.min(2.0, this.areaFactor);
     for (let i = this.actors.length - 1; i >= 0; i--) {
       const a = this.actors[i];
 
@@ -2483,6 +2506,11 @@ export class PlanetWorld {
     w.startFocus = firstKingdom ? { x: firstKingdom.capitalX, y: firstKingdom.capitalY } : null;
     w.countSpecies();
     w.rebuildSpatialGrid();
+    for (let i = 0; i < w.size; i++) {
+      if (w.fireTimer[i] > 0 || w.terrain[i] === Terrain.Lava) {
+        w.activeHazards.add(i);
+      }
+    }
     w.fullRedraw = true;
     return w;
   }

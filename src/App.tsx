@@ -84,6 +84,7 @@ export default function App() {
   const [followActorId, setFollowActorId] = useState<number | null>(null);
   const [showBorders, setShowBorders] = useState<boolean>(true);
   const [showClouds, setShowClouds] = useState<boolean>(true);
+  const [maxVisibleActors, setMaxVisibleActors] = useState<number>(250);
   const [muted, setMuted] = useState<boolean>(false);
   const [selectedMapSize, setSelectedMapSize] = useState<MapSizeId>('large');
   const [saves, setSaves] = useState<SaveMeta[]>([]);
@@ -95,6 +96,7 @@ export default function App() {
   const [stats, setStats] = useState<WorldSnapshotStats>(() => worldRef.current!.getSnapshotStats());
 
   const hoverReadoutRef = useRef<HTMLDivElement | null>(null);
+  const perfBadgeRef = useRef<HTMLSpanElement | null>(null);
   const simSpeedRef = useRef(simSpeed);
   simSpeedRef.current = simSpeed;
   const activeToolRef = useRef(activeTool);
@@ -109,6 +111,8 @@ export default function App() {
   showBordersRef.current = showBorders;
   const showCloudsRef = useRef(showClouds);
   showCloudsRef.current = showClouds;
+  const maxVisibleActorsRef = useRef(maxVisibleActors);
+  maxVisibleActorsRef.current = maxVisibleActors;
 
   const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
   const minimapDragRef = useRef(false);
@@ -229,6 +233,8 @@ export default function App() {
   useEffect(() => {
     let animId = 0;
     let uiCounter = 0;
+    let fpsFrames = 0;
+    let fpsStart = performance.now();
 
     if (worldRef.current) fitMapToScreen(worldRef.current);
 
@@ -268,9 +274,15 @@ export default function App() {
           if (followActorRef.current !== null) setFollowActorId(null);
         }
 
-        // Simulation steps
+        // Simulation steps with 10ms frame budget so x20 never stalls 60fps camera/UI
         const steps = simSpeedRef.current;
-        for (let s = 0; s < steps; s++) world.step();
+        if (steps > 0) {
+          const simStart = performance.now();
+          for (let s = 0; s < steps; s++) {
+            world.step();
+            if (s > 0 && performance.now() - simStart > 10) break;
+          }
+        }
 
         // Follow tracked actor smoothly
         if (followActorRef.current !== null) {
@@ -292,15 +304,31 @@ export default function App() {
             brushRadius: brushRadiusRef.current,
             showKingdomBorders: showBordersRef.current,
             showClouds: showCloudsRef.current,
+            maxVisibleActors: maxVisibleActorsRef.current,
           });
         }
 
-        // Render minimap every 3 frames
-        if (uiCounter % 3 === 0 && minimapRef.current) {
+        // Render minimap every 4 frames
+        if (uiCounter % 4 === 0 && minimapRef.current) {
           const mctx = minimapRef.current.getContext('2d');
           if (mctx) {
             renderer.renderMinimap(mctx, MINIMAP_W, MINIMAP_H, world, camRef.current, canvas.width, canvas.height);
           }
+        }
+
+        fpsFrames++;
+        const now = performance.now();
+        if (now - fpsStart >= 500) {
+          const fps = Math.round((fpsFrames * 1000) / (now - fpsStart));
+          if (perfBadgeRef.current) {
+            const capNote =
+              renderer.lastInViewActors > renderer.lastDrawnActors
+                ? ` · ${renderer.lastDrawnActors}/${renderer.lastInViewActors} vis`
+                : '';
+            perfBadgeRef.current.textContent = `${fps} FPS${capNote}`;
+          }
+          fpsFrames = 0;
+          fpsStart = now;
         }
 
         uiCounter++;
@@ -636,7 +664,7 @@ export default function App() {
           <div>
             <h1 className="brand-title">Aethel</h1>
             <div className="brand-subtitle">
-              {worldRef.current.width}×{worldRef.current.height}
+              {worldRef.current.width}×{worldRef.current.height} · <span ref={perfBadgeRef} id="perf-fps-badge">60 FPS</span>
             </div>
           </div>
 
@@ -819,6 +847,8 @@ export default function App() {
         saves={saves}
         selectedMapSize={selectedMapSize}
         onSelectMapSize={setSelectedMapSize}
+        maxVisibleActors={maxVisibleActors}
+        onChangeMaxVisibleActors={setMaxVisibleActors}
         onClose={() => setDrawerMode(null)}
         onCenterCamera={centerCamera}
         onSelectActor={(id, zoomClose) => {
